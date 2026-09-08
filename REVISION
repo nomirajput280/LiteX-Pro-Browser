@@ -1,0 +1,3 @@
+PIN_REQUIRED
+
+Do not invent a Chromium revision. Pin a reviewed Chromium commit before release and record its source URL and review date here.

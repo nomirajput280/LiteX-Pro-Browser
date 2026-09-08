@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(LiteXProDesktop LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+add_executable(litexpro src/main.cpp)
+target_compile_definitions(litexpro PRIVATE LITEX_PRO_DESKTOP=1)

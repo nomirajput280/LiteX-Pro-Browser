@@ -1,0 +1,9 @@
+# LiteX Pro Chromium release baseline.
+# Apply these to a reviewed Chromium revision and validate against that revision's GN args.
+is_debug = false
+is_official_build = false
+symbol_level = 1
+blink_symbol_level = 0
+enable_nacl = false
+enable_widevine = false
+# Keep Chromium sandboxing and site isolation enabled.

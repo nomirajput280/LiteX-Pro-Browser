@@ -1,0 +1,19 @@
+{
+  "product": "LiteX Pro",
+  "desktop_targets": [
+    "windows-x64",
+    "macos-x64",
+    "macos-arm64",
+    "linux-x64"
+  ],
+  "chromium": {
+    "source": "external",
+    "revision": "PIN_REQUIRED_BEFORE_RELEASE",
+    "update_policy": "reviewed_revision"
+  },
+  "android": {
+    "applicationId": "com.litex.pro",
+    "minSdk": 26,
+    "targetSdk": 35
+  }
+}

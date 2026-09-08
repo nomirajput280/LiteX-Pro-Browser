@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://prolitex.lovable.app/sitemap.xml
