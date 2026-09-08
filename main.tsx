@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { AboutLitex } from "./about";
 import "./style.css";
 
 type SearchEngine = "google" | "bing";
@@ -53,7 +54,7 @@ function App() {
   const [bookmarks, setBookmarks] = useState<Bookmark[]>(() => safeRead("litex-bookmarks", []));
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [showInstall, setShowInstall] = useState(false);
-  const [menu, setMenu] = useState<"none" | "history" | "bookmarks" | "settings" | "menu">("none");
+  const [menu, setMenu] = useState<"none" | "history" | "bookmarks" | "settings" | "menu" | "about">("none");
   const [siteMode, setSiteMode] = useState<"smart" | "external">(() => safeRead("litex-mode", "smart"));
   const [isInstalled, setIsInstalled] = useState(false);
 
@@ -150,11 +151,12 @@ function App() {
         <button onClick={() => setMenu("bookmarks")}>⭐ Bookmarks ({bookmarks.length})</button>
         <button onClick={() => setMenu("settings")}>⚙ Settings</button>
         <button onClick={downloadApk}>📥 Download Android APK</button>
-        <button onClick={() => window.open("/about", "_self")}>ℹ About LiteX Pro</button>
+        <button onClick={() => setMenu("about")}>ℹ About LiteX Pro</button>
       </>}
       {menu === "history" && <><div className="panel-title">History <button onClick={() => setMenu("menu")}>←</button></div>{history.length ? history.map((u, i) => <button className="list-item" key={u + i} onClick={() => { navigate(u); setMenu("none"); }}>{u}</button>) : <p className="empty">No history yet.</p>}<button onClick={clearHistory}>Clear history</button></>}
       {menu === "bookmarks" && <><div className="panel-title">Bookmarks <button onClick={() => setMenu("menu")}>←</button></div>{bookmarks.length ? bookmarks.map((b, i) => <button className="list-item" key={b.url + i} onClick={() => { navigate(b.url); setMenu("none"); }}>⭐ {b.title}<small>{b.url}</small></button>) : <p className="empty">No bookmarks yet.</p>}</>}
       {menu === "settings" && <><div className="panel-title">Settings <button onClick={() => setMenu("menu")}>←</button></div><label>Search engine<select value={engine} onChange={e => setEngine(e.target.value as SearchEngine)}><option value="google">Google</option><option value="bing">Bing</option></select></label><label>Website opening mode<select value={siteMode} onChange={e => setSiteMode(e.target.value as "smart" | "external")}><option value="smart">Smart: try inside LiteX Pro</option><option value="external">Full browser: open externally</option></select></label><p className="setting-note">Web security rules can prevent some sites, sign-in pages, video platforms and banking pages from being embedded. External mode uses the device browser for maximum compatibility.</p></>}
+      {menu === "about" && <><div className="panel-title">About <button onClick={() => setMenu("menu")}>←</button></div><AboutLitex /></>}
     </div>}
 
     <div className="browserbar">
