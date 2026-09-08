@@ -138,6 +138,14 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 }
 .ghost { background: transparent; color: var(--text-muted); }
 
+/* ===== Panel backdrop ===== */
+.panel-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 49;
+  background: transparent;
+}
+
 /* ===== Panel (dropdown) ===== */
 .panel {
   position: absolute;
@@ -479,6 +487,27 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   margin: 36px 0 8px;
 }
 
+/* ===== Loading bar ===== */
+.loading-bar {
+  height: 3px;
+  width: 100%;
+  background: var(--border);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.loading-bar-fill {
+  height: 100%;
+  width: 40%;
+  background: var(--accent);
+  border-radius: 0 2px 2px 0;
+  animation: loading-slide 1.2s ease-in-out infinite;
+}
+@keyframes loading-slide {
+  0% { transform: translateX(-100%); }
+  50% { transform: translateX(150%); }
+  100% { transform: translateX(350%); }
+}
+
 /* ===== Web view ===== */
 .web-view {
   flex: 1;
@@ -509,6 +538,13 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   font-weight: 800;
   font-size: 11px;
 }
+.iframe-container {
+  flex: 1;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
 .web-view iframe {
   width: 100%;
   flex: 1;
@@ -516,6 +552,71 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   background: #fff;
   min-height: 0;
 }
+
+/* Iframe loading state */
+.iframe-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: var(--bg);
+  color: var(--text);
+  padding: 30px;
+  text-align: center;
+}
+.iframe-loading p { margin: 4px 0; color: var(--text-muted); font-size: 14px; }
+.iframe-loading .loading-hint { font-size: 12px; color: var(--text-dim); max-width: 400px; }
+.iframe-loading button {
+  margin-top: 8px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 800;
+  padding: 10px 20px;
+}
+
+/* Loading spinner */
+.loading-spinner {
+  width: 36px;
+  height: 36px;
+  border: 3px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Iframe blocked hint */
+.iframe-blocked-hint {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 90%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border-light);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.3);
+  z-index: 10;
+}
+.iframe-blocked-hint p { font-size: 12px; color: var(--text-muted); margin: 0; text-align: center; }
+.iframe-blocked-hint button {
+  font-size: 12px;
+  padding: 6px 14px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 700;
+}
+.iframe-blocked-hint .ghost { background: transparent; color: var(--text-muted); }
 
 /* External state */
 .external-state {

@@ -12,7 +12,6 @@ type HistoryEntry = { url: string; title: string; timestamp: number };
 type Theme = "dark" | "light";
 type SiteMode = "smart" | "external";
 type PanelName = "none" | "history" | "bookmarks" | "settings" | "menu" | "about";
-type BottomTab = "home" | "tabs" | "bookmarks" | "settings";
 
 // ---------- Constants ----------
 
@@ -72,8 +71,21 @@ function formatTime(ts: number): string {
 // ---------- App ----------
 
 function App() {
-  const [tabs, setTabs] = useState<Tab[]>([createTab(1)]);
-  const [activeId, setActiveId] = useState(1);
+  const [tabs, setTabs] = useState<Tab[]>(() => {
+    const saved = safeRead<{ id: number; title: string; history: string[]; index: number }[]>("litex-tabs", []);
+    const savedActive = safeRead<number>("litex-active-tab", -1);
+    if (saved.length > 0) {
+      const validTabs = saved.filter(t => t.history.length > 0 && t.index >= 0 && t.index < t.history.length);
+      if (validTabs.length > 0) return validTabs;
+    }
+    return [createTab(1)];
+  });
+  const [activeId, setActiveId] = useState<number>(() => {
+    const savedActive = safeRead<number>("litex-active-tab", -1);
+    const savedTabs = safeRead<{ id: number }[]>("litex-tabs", []);
+    if (savedActive >= 0 && savedTabs.some(t => t.id === savedActive)) return savedActive;
+    return savedTabs.length > 0 ? savedTabs[0].id : 1;
+  });
   const [address, setAddress] = useState("");
   const [engine, setEngine] = useState<SearchEngineId>(() => safeRead("litex-engine", "google"));
   const [history, setHistory] = useState<HistoryEntry[]>(() => safeRead("litex-history", []));
@@ -84,13 +96,17 @@ function App() {
   const [blockTrackers, setBlockTrackers] = useState<boolean>(() => safeRead("litex-block-trackers", true));
   const [doNotTrack, setDoNotTrack] = useState<boolean>(() => safeRead("litex-dnt", true));
   const [menu, setMenu] = useState<PanelName>("none");
-  const [bottomTab, setBottomTab] = useState<BottomTab>("home");
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [showInstall, setShowInstall] = useState(false);
   const [isInstalled, setIsInstalled] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [showTabsList, setShowTabsList] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [iframeError, setIframeError] = useState(false);
+  const [iframeTimedOut, setIframeTimedOut] = useState(false);
   const addressRef = useRef<HTMLInputElement>(null);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const loadingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const activeTab = useMemo(() => tabs.find(t => t.id === activeId) || tabs[0], [tabs, activeId]);
   const activeUrl = activeTab?.history[activeTab.index] || "";
@@ -99,6 +115,11 @@ function App() {
 
   // ---------- Persistence ----------
 
+  useEffect(() => {
+    const tabsToSave = tabs.map(t => ({ id: t.id, title: t.title, history: t.history, index: t.index }));
+    localStorage.setItem("litex-tabs", JSON.stringify(tabsToSave));
+  }, [tabs]);
+  useEffect(() => { localStorage.setItem("litex-active-tab", JSON.stringify(activeId)); }, [activeId]);
   useEffect(() => { localStorage.setItem("litex-history", JSON.stringify(history.slice(0, 200))); }, [history]);
   useEffect(() => { localStorage.setItem("litex-bookmarks", JSON.stringify(bookmarks)); }, [bookmarks]);
   useEffect(() => { localStorage.setItem("litex-engine", JSON.stringify(engine)); }, [engine]);
@@ -147,6 +168,36 @@ function App() {
 
   useEffect(() => { setAddress(activeUrl); }, [activeId, activeUrl]);
 
+  // ---------- Loading state management ----------
+
+  // Start loading when URL changes, use timeout to detect blocked iframes
+  useEffect(() => {
+    if (!activeUrl || siteMode === "external") {
+      setLoading(false);
+      setIframeError(false);
+      setIframeTimedOut(false);
+      return;
+    }
+
+    setLoading(true);
+    setIframeError(false);
+    setIframeTimedOut(false);
+
+    // The iframe onLoad fires when the iframe document loads (even error pages).
+    // But cross-origin iframes that are blocked by X-Frame-Options may still
+    // fire onLoad with a blank/error document. We use a timeout as fallback:
+    // if onLoad hasn't fired after 8s, show a "may be blocked" hint.
+    if (loadingTimerRef.current) clearTimeout(loadingTimerRef.current);
+    loadingTimerRef.current = setTimeout(() => {
+      setLoading(false);
+      setIframeTimedOut(true);
+    }, 8000);
+
+    return () => {
+      if (loadingTimerRef.current) clearTimeout(loadingTimerRef.current);
+    };
+  }, [activeUrl, reloadKey, siteMode]);
+
   // ---------- Navigation ----------
 
   const navigate = useCallback((raw: string, id = activeId) => {
@@ -158,7 +209,11 @@ function App() {
       next.push(target);
       return { ...t, history: next.slice(-50), index: Math.min(next.length - 1, 49), title: titleFor(target) };
     }));
-    setHistory(prev => [{ url: target, title: titleFor(target), timestamp: Date.now() }, ...prev.filter(x => x.url !== target)].slice(0, 200));
+    // Prevent duplicate consecutive history entries
+    setHistory(prev => {
+      if (prev.length > 0 && prev[0].url === target) return prev;
+      return [{ url: target, title: titleFor(target), timestamp: Date.now() }, ...prev.filter(x => x.url !== target)].slice(0, 200);
+    });
     setAddress(target);
     setMenu("none");
   }, [engine, activeId]);
@@ -181,7 +236,6 @@ function App() {
     } else {
       setTabs(prev => prev.map(t => t.id === activeId ? { ...t, history: [], index: -1, title: "New Tab" } : t));
       setAddress("");
-      setBottomTab("home");
     }
   }, [activeId, homepage, navigate]);
 
@@ -255,6 +309,15 @@ function App() {
   function openExternal(url: string) { window.open(url, "_blank", "noopener,noreferrer"); }
   function downloadApk() { openExternal(APK_URL || `${SITE_URL}/download`); }
 
+  function handleIframeLoad() {
+    setLoading(false);
+    if (loadingTimerRef.current) clearTimeout(loadingTimerRef.current);
+    // We can't detect X-Frame-Options blocks from the parent due to cross-origin
+    // restrictions. The timeout fallback handles the "page never loaded" case.
+    // If onLoad fires, we clear the timeout and assume the page loaded (or
+    // showed its own error page within the iframe).
+  }
+
   // ---------- Render ----------
 
   const canGoBack = !!activeTab && activeTab.index > 0;
@@ -293,123 +356,127 @@ function App() {
 
       {/* Dropdown panel */}
       {menu !== "none" && (
-        <div className="panel">
-          {menu === "menu" && (
-            <>
-              <button onClick={() => setMenu("history")}>History ({history.length})</button>
-              <button onClick={() => setMenu("bookmarks")}>Bookmarks ({bookmarks.length})</button>
-              <button onClick={() => setMenu("settings")}>Settings</button>
-              <button onClick={downloadApk}>Download Android APK</button>
-              <button onClick={() => setMenu("about")}>About LiteX Pro</button>
-            </>
-          )}
+        <>
+          <div className="panel-backdrop" onClick={() => setMenu("none")} />
+          <div className="panel">
+            {menu === "menu" && (
+              <>
+                <button onClick={() => setMenu("history")}>History ({history.length})</button>
+                <button onClick={() => setMenu("bookmarks")}>Bookmarks ({bookmarks.length})</button>
+                <button onClick={() => setMenu("settings")}>Settings</button>
+                <button onClick={downloadApk}>Download Android APK</button>
+                <button onClick={() => setMenu("about")}>About LiteX Pro</button>
+              </>
+            )}
 
-          {menu === "history" && (
-            <>
-              <div className="panel-title">History <button onClick={() => setMenu("menu")}>Back</button></div>
-              {history.length ? (
-                history.map((h) => (
-                  <div className="list-item-row" key={h.url + h.timestamp}>
-                    <button className="list-item" onClick={() => { navigate(h.url); setMenu("none"); }}>
-                      <span className="list-title">{h.title}</span>
-                      <span className="list-url">{h.url}</span>
-                      <span className="list-time">{formatTime(h.timestamp)}</span>
-                    </button>
-                    <button className="list-remove" onClick={() => removeHistoryEntry(h.url)} aria-label="Remove">x</button>
-                  </div>
-                ))
-              ) : (
-                <p className="empty">No history yet.</p>
-              )}
-              {history.length > 0 && <button className="clear-btn" onClick={clearHistory}>Clear all history</button>}
-            </>
-          )}
+            {menu === "history" && (
+              <>
+                <div className="panel-title">History <button onClick={() => setMenu("menu")}>Back</button></div>
+                {history.length ? (
+                  history.map((h) => (
+                    <div className="list-item-row" key={h.url + h.timestamp}>
+                      <button className="list-item" onClick={() => { navigate(h.url); setMenu("none"); }}>
+                        <span className="list-title">{h.title}</span>
+                        <span className="list-url">{h.url}</span>
+                        <span className="list-time">{formatTime(h.timestamp)}</span>
+                      </button>
+                      <button className="list-remove" onClick={() => removeHistoryEntry(h.url)} aria-label="Remove">✕</button>
+                    </div>
+                  ))
+                ) : (
+                  <p className="empty">No history yet.</p>
+                )}
+                {history.length > 0 && <button className="clear-btn" onClick={clearHistory}>Clear all history</button>}
+              </>
+            )}
 
-          {menu === "bookmarks" && (
-            <>
-              <div className="panel-title">Bookmarks <button onClick={() => setMenu("menu")}>Back</button></div>
-              {bookmarks.length ? (
-                bookmarks.map((b) => (
-                  <div className="list-item-row" key={b.url}>
-                    <button className="list-item" onClick={() => { navigate(b.url); setMenu("none"); }}>
-                      <span className="list-title">{b.title}</span>
-                      <span className="list-url">{b.url}</span>
-                    </button>
-                    <button className="list-remove" onClick={() => removeBookmark(b.url)} aria-label="Remove">x</button>
-                  </div>
-                ))
-              ) : (
-                <p className="empty">No bookmarks yet.</p>
-              )}
-            </>
-          )}
+            {menu === "bookmarks" && (
+              <>
+                <div className="panel-title">Bookmarks <button onClick={() => setMenu("menu")}>Back</button></div>
+                {bookmarks.length ? (
+                  bookmarks.map((b) => (
+                    <div className="list-item-row" key={b.url}>
+                      <button className="list-item" onClick={() => { navigate(b.url); setMenu("none"); }}>
+                        <span className="list-title">{b.title}</span>
+                        <span className="list-url">{b.url}</span>
+                      </button>
+                      <button className="list-remove" onClick={() => removeBookmark(b.url)} aria-label="Remove">✕</button>
+                    </div>
+                  ))
+                ) : (
+                  <p className="empty">No bookmarks yet. Navigate to a page and tap the star to bookmark it.</p>
+                )}
+              </>
+            )}
 
-          {menu === "settings" && (
-            <>
-              <div className="panel-title">Settings <button onClick={() => setMenu("menu")}>Back</button></div>
+            {menu === "settings" && (
+              <>
+                <div className="panel-title">Settings <button onClick={() => setMenu("menu")}>Back</button></div>
 
-              <label className="setting-label">Search engine
-                <select value={engine} onChange={e => setEngine(e.target.value as SearchEngineId)}>
-                  <option value="google">Google</option>
-                  <option value="bing">Bing</option>
-                  <option value="duckduckgo">DuckDuckGo</option>
-                  <option value="brave">Brave Search</option>
-                </select>
-              </label>
-
-              <label className="setting-label">Theme
-                <select value={theme} onChange={e => setTheme(e.target.value as Theme)}>
-                  <option value="dark">Dark</option>
-                  <option value="light">Light</option>
-                </select>
-              </label>
-
-              <label className="setting-label">Website opening mode
-                <select value={siteMode} onChange={e => setSiteMode(e.target.value as SiteMode)}>
-                  <option value="smart">Smart: try inside LiteX Pro</option>
-                  <option value="external">Full browser: open externally</option>
-                </select>
-              </label>
-
-              <label className="setting-label">Homepage
-                <input type="text" value={homepage} onChange={e => setHomepage(e.target.value)} placeholder="Leave empty for LiteX home" />
-              </label>
-
-              <div className="setting-toggles">
-                <label className="toggle-row">
-                  <span>Block trackers</span>
-                  <input type="checkbox" checked={blockTrackers} onChange={e => setBlockTrackers(e.target.checked)} />
+                <label className="setting-label">Search engine
+                  <select value={engine} onChange={e => setEngine(e.target.value as SearchEngineId)}>
+                    <option value="google">Google</option>
+                    <option value="bing">Bing</option>
+                    <option value="duckduckgo">DuckDuckGo</option>
+                    <option value="brave">Brave Search</option>
+                  </select>
                 </label>
-                <label className="toggle-row">
-                  <span>Send Do Not Track</span>
-                  <input type="checkbox" checked={doNotTrack} onChange={e => setDoNotTrack(e.target.checked)} />
+
+                <label className="setting-label">Theme
+                  <select value={theme} onChange={e => setTheme(e.target.value as Theme)}>
+                    <option value="dark">Dark</option>
+                    <option value="light">Light</option>
+                  </select>
                 </label>
-              </div>
 
-              <button className="clear-btn danger" onClick={clearBrowsingData}>Clear all browsing data</button>
+                <label className="setting-label">Website opening mode
+                  <select value={siteMode} onChange={e => setSiteMode(e.target.value as SiteMode)}>
+                    <option value="smart">Smart: try inside LiteX Pro</option>
+                    <option value="external">Full browser: open externally</option>
+                  </select>
+                </label>
 
-              <p className="setting-note">
-                Web security rules prevent some sites (sign-in pages, banking, video platforms) from being embedded.
-                External mode opens sites in your device browser for maximum compatibility.
-              </p>
-            </>
-          )}
+                <label className="setting-label">Homepage
+                  <input type="text" value={homepage} onChange={e => setHomepage(e.target.value)} placeholder="Leave empty for LiteX home" />
+                </label>
 
-          {menu === "about" && (
-            <>
-              <div className="panel-title">About <button onClick={() => setMenu("menu")}>Back</button></div>
-              <AboutLitex />
-            </>
-          )}
-        </div>
+                <div className="setting-toggles">
+                  <label className="toggle-row">
+                    <span>Block trackers</span>
+                    <input type="checkbox" checked={blockTrackers} onChange={e => setBlockTrackers(e.target.checked)} />
+                  </label>
+                  <label className="toggle-row">
+                    <span>Send Do Not Track</span>
+                    <input type="checkbox" checked={doNotTrack} onChange={e => setDoNotTrack(e.target.checked)} />
+                  </label>
+                </div>
+
+                <button className="clear-btn danger" onClick={clearBrowsingData}>Clear all browsing data</button>
+
+                <p className="setting-note">
+                  Web security rules prevent some sites (sign-in pages, banking, video platforms) from being embedded.
+                  External mode opens sites in your device browser for maximum compatibility.
+                  All browsing data is stored locally on your device and never sent to any server.
+                </p>
+              </>
+            )}
+
+            {menu === "about" && (
+              <>
+                <div className="panel-title">About <button onClick={() => setMenu("menu")}>Back</button></div>
+                <AboutLitex />
+              </>
+            )}
+          </div>
+        </>
       )}
 
       {/* Address bar */}
       <div className="browserbar">
-        <button onClick={goHome} aria-label="Home" className="nav-btn">Home</button>
-        <button onClick={goBack} disabled={!canGoBack} aria-label="Back" className="nav-btn">Back</button>
-        <button onClick={goForward} disabled={!canGoForward} aria-label="Forward" className="nav-btn">Fwd</button>
-        <button onClick={reload} disabled={!activeUrl} aria-label="Reload" className="nav-btn">Reload</button>
+        <button onClick={goHome} aria-label="Home" className="nav-btn" title="Home">⌂</button>
+        <button onClick={goBack} disabled={!canGoBack} aria-label="Back" className="nav-btn" title="Back">←</button>
+        <button onClick={goForward} disabled={!canGoForward} aria-label="Forward" className="nav-btn" title="Forward">→</button>
+        <button onClick={reload} disabled={!activeUrl} aria-label="Reload" className="nav-btn" title="Reload">↻</button>
         <div className="address-wrap">
           <span className="lock-icon">{activeUrl && activeUrl.startsWith("https://") ? "🔒" : isOnHome ? "🔍" : "⚠"}</span>
           <input
@@ -430,9 +497,16 @@ function App() {
           <option value="duckduckgo">DDG</option>
           <option value="brave">Brave</option>
         </select>
-        <button onClick={toggleBookmark} aria-label="Bookmark" className="nav-btn" disabled={!activeUrl}>{isBookmarked ? "★" : "☆"}</button>
+        <button onClick={toggleBookmark} aria-label="Bookmark" className="nav-btn" disabled={!activeUrl} title="Bookmark">{isBookmarked ? "★" : "☆"}</button>
         <button className="go" onClick={() => navigate(address)}>Go</button>
       </div>
+
+      {/* Loading bar */}
+      {loading && (
+        <div className="loading-bar">
+          <div className="loading-bar-fill" />
+        </div>
+      )}
 
       {/* Tab bar (desktop) */}
       <nav className="tabs">
@@ -495,7 +569,7 @@ function App() {
 
           <section className="feature-grid">
             <article><b>Multi-engine search</b><p>Google, Bing, DuckDuckGo and Brave built into the address bar.</p></article>
-            <article><b>Tabs</b><p>Open multiple websites and switch quickly.</p></article>
+            <article><b>Tabs</b><p>Open multiple websites and switch quickly. Tabs persist after refresh.</p></article>
             <article><b>Bookmarks & History</b><p>Saved locally on your device, persist after refresh.</p></article>
             <article><b>Themes</b><p>Dark and light themes for comfortable browsing.</p></article>
             <article><b>Privacy options</b><p>Do Not Track and tracker blocking settings.</p></article>
@@ -527,14 +601,33 @@ function App() {
               <button onClick={() => openExternal(activeUrl)}>Continue to {activeTab.title} ↗</button>
             </div>
           ) : (
-            <iframe
-              key={`${activeTab.id}:${activeUrl}:${activeTab.index}:${reloadKey}`}
-              title={activeTab.title}
-              src={activeUrl}
-              referrerPolicy="strict-origin-when-cross-origin"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
-              allowFullScreen
-            />
+            <div className="iframe-container">
+              <iframe
+                key={`${activeTab.id}:${activeUrl}:${activeTab.index}:${reloadKey}`}
+                title={activeTab.title}
+                src={activeUrl}
+                referrerPolicy="strict-origin-when-cross-origin"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                allowFullScreen
+                onLoad={handleIframeLoad}
+                style={{ display: loading ? "none" : "block" }}
+              />
+              {loading && (
+                <div className="iframe-loading">
+                  <div className="loading-spinner" />
+                  <p>Loading {activeTab.title}…</p>
+                  <p className="loading-hint">If the page doesn't load, the site may block embedding. You can open it in your full browser.</p>
+                  <button onClick={() => openExternal(activeUrl)}>Open in Full Browser ↗</button>
+                </div>
+              )}
+              {iframeTimedOut && !loading && (
+                <div className="iframe-blocked-hint">
+                  <p>This site may have blocked embedding. If the page appears blank, try opening it in your full browser.</p>
+                  <button onClick={() => openExternal(activeUrl)}>Open in Full Browser ↗</button>
+                  <button className="ghost" onClick={reload}>Retry in LiteX Pro</button>
+                </div>
+              )}
+            </div>
           )}
         </main>
       )}
