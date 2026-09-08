@@ -22,9 +22,6 @@ const ENGINES: Record<SearchEngineId, { name: string; url: string }> = {
   brave: { name: "Brave", url: "https://search.brave.com/search?q=" },
 };
 
-const APK_URL = import.meta.env.VITE_LITEX_APK_URL || "";
-const SITE_URL = import.meta.env.VITE_LITEX_SITE_URL || window.location.origin;
-
 const QUICK_SITES = [
   ["▶", "YouTube", "https://www.youtube.com"],
   ["f", "Facebook", "https://www.facebook.com"],
@@ -307,7 +304,6 @@ function App() {
   }
 
   function openExternal(url: string) { window.open(url, "_blank", "noopener,noreferrer"); }
-  function downloadApk() { openExternal(APK_URL || `${SITE_URL}/download`); }
 
   function handleIframeLoad() {
     setLoading(false);
@@ -328,7 +324,7 @@ function App() {
       {/* Top bar */}
       <header className="topbar">
         <div className="brand" onClick={goHome} style={{ cursor: "pointer" }}>
-          <div className="brand-mark">LX</div>
+          <img className="brand-icon" src="/icon-192.png" alt="LiteX Pro Browser" />
           <div>
             <strong>LiteX Pro</strong>
             <small>Web Browser · RRR Tech</small>
@@ -364,7 +360,7 @@ function App() {
                 <button onClick={() => setMenu("history")}>History ({history.length})</button>
                 <button onClick={() => setMenu("bookmarks")}>Bookmarks ({bookmarks.length})</button>
                 <button onClick={() => setMenu("settings")}>Settings</button>
-                <button onClick={downloadApk}>Download Android APK</button>
+                <button onClick={() => setMenu("about")}>LiteX Pro for Android — Coming Soon</button>
                 <button onClick={() => setMenu("about")}>About LiteX Pro</button>
               </>
             )}
@@ -581,7 +577,7 @@ function App() {
               <b>LiteX Pro for Android</b>
               <p>When the official signed APK is published, users can download it from the LiteX Pro website.</p>
             </div>
-            <button onClick={downloadApk}>Download APK</button>
+            <button onClick={() => setMenu("about")}>Coming Soon</button>
           </section>
 
           <footer>© 2026 RRR Tech Limited · A product of RRR Tech Limited · Developed by RRR Tech · Powered by RRR Tech</footer>
