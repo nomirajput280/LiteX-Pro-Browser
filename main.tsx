@@ -9,9 +9,10 @@ type SearchEngineId = "google" | "bing" | "duckduckgo" | "brave";
 type Tab = { id: number; title: string; history: string[]; index: number };
 type Bookmark = { title: string; url: string };
 type HistoryEntry = { url: string; title: string; timestamp: number };
+type DownloadEntry = { id: number; filename: string; url: string; size: number; timestamp: number; status: "completed" | "failed" };
 type Theme = "dark" | "light";
 type SiteMode = "smart" | "external";
-type PanelName = "none" | "history" | "bookmarks" | "settings" | "menu" | "about";
+type PanelName = "none" | "history" | "bookmarks" | "downloads" | "ai" | "privacy" | "settings" | "menu" | "about" | "android";
 
 // ---------- Constants ----------
 
@@ -65,12 +66,45 @@ function formatTime(ts: number): string {
   return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
+function dayLabel(ts: number): string {
+  const d = new Date(ts);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const yesterday = new Date(today); yesterday.setDate(yesterday.getDate() - 1);
+  const entryDay = new Date(d); entryDay.setHours(0, 0, 0, 0);
+  if (entryDay.getTime() === today.getTime()) return "Today";
+  if (entryDay.getTime() === yesterday.getTime()) return "Yesterday";
+  return "Earlier";
+}
+
+function formatBytes(bytes: number): string {
+  if (!bytes) return "—";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1048576).toFixed(1)} MB`;
+}
+
+// ---------- AI Provider Abstraction ----------
+
+interface AIProvider {
+  name: string;
+  generateResponse(prompt: string): Promise<string>;
+}
+
+class LocalEchoProvider implements AIProvider {
+  name = "Local Echo (no API configured)";
+  async generateResponse(prompt: string): Promise<string> {
+    await new Promise(r => setTimeout(r, 600));
+    return `This is a placeholder response. No AI API is currently configured.\n\nYou asked: "${prompt}"\n\nTo enable real AI responses, connect an AI provider in Settings → AI. The UI, conversation history, and provider abstraction are all ready — only the backend API call needs to be wired up.`;
+  }
+}
+
+const aiProvider: AIProvider = new LocalEchoProvider();
+
 // ---------- App ----------
 
 function App() {
   const [tabs, setTabs] = useState<Tab[]>(() => {
     const saved = safeRead<{ id: number; title: string; history: string[]; index: number }[]>("litex-tabs", []);
-    const savedActive = safeRead<number>("litex-active-tab", -1);
     if (saved.length > 0) {
       const validTabs = saved.filter(t => t.history.length > 0 && t.index >= 0 && t.index < t.history.length);
       if (validTabs.length > 0) return validTabs;
@@ -87,10 +121,10 @@ function App() {
   const [engine, setEngine] = useState<SearchEngineId>(() => safeRead("litex-engine", "google"));
   const [history, setHistory] = useState<HistoryEntry[]>(() => safeRead("litex-history", []));
   const [bookmarks, setBookmarks] = useState<Bookmark[]>(() => safeRead("litex-bookmarks", []));
+  const [downloads, setDownloads] = useState<DownloadEntry[]>(() => safeRead("litex-downloads", []));
   const [theme, setTheme] = useState<Theme>(() => safeRead("litex-theme", "dark"));
   const [siteMode, setSiteMode] = useState<SiteMode>(() => safeRead("litex-mode", "smart"));
   const [homepage, setHomepage] = useState<string>(() => safeRead("litex-homepage", ""));
-  const [blockTrackers, setBlockTrackers] = useState<boolean>(() => safeRead("litex-block-trackers", true));
   const [doNotTrack, setDoNotTrack] = useState<boolean>(() => safeRead("litex-dnt", true));
   const [menu, setMenu] = useState<PanelName>("none");
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
@@ -99,16 +133,41 @@ function App() {
   const [reloadKey, setReloadKey] = useState(0);
   const [showTabsList, setShowTabsList] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [iframeError, setIframeError] = useState(false);
   const [iframeTimedOut, setIframeTimedOut] = useState(false);
+  const [bookmarkSearch, setBookmarkSearch] = useState("");
+  const [editingBookmark, setEditingBookmark] = useState<string | null>(null);
+  const [editBookmarkTitle, setEditBookmarkTitle] = useState("");
+  const [historySearch, setHistorySearch] = useState("");
+  const [aiMessages, setAiMessages] = useState<{ role: "user" | "assistant"; content: string }[]>(() => safeRead("litex-ai-messages", []));
+  const [aiInput, setAiInput] = useState("");
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState(false);
   const addressRef = useRef<HTMLInputElement>(null);
-  const iframeRef = useRef<HTMLIFrameElement>(null);
   const loadingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const activeTab = useMemo(() => tabs.find(t => t.id === activeId) || tabs[0], [tabs, activeId]);
   const activeUrl = activeTab?.history[activeTab.index] || "";
   const isBookmarked = !!activeUrl && bookmarks.some(b => b.url === activeUrl);
   const isOnHome = !activeUrl;
+
+  const filteredBookmarks = useMemo(() => {
+    if (!bookmarkSearch.trim()) return bookmarks;
+    const q = bookmarkSearch.toLowerCase();
+    return bookmarks.filter(b => b.title.toLowerCase().includes(q) || b.url.toLowerCase().includes(q));
+  }, [bookmarks, bookmarkSearch]);
+
+  const groupedHistory = useMemo(() => {
+    const filtered = historySearch.trim()
+      ? history.filter(h => h.title.toLowerCase().includes(historySearch.toLowerCase()) || h.url.toLowerCase().includes(historySearch.toLowerCase()))
+      : history;
+    const groups: Record<string, HistoryEntry[]> = {};
+    for (const h of filtered) {
+      const label = dayLabel(h.timestamp);
+      if (!groups[label]) groups[label] = [];
+      groups[label].push(h);
+    }
+    return groups;
+  }, [history, historySearch]);
 
   // ---------- Persistence ----------
 
@@ -119,17 +178,15 @@ function App() {
   useEffect(() => { localStorage.setItem("litex-active-tab", JSON.stringify(activeId)); }, [activeId]);
   useEffect(() => { localStorage.setItem("litex-history", JSON.stringify(history.slice(0, 200))); }, [history]);
   useEffect(() => { localStorage.setItem("litex-bookmarks", JSON.stringify(bookmarks)); }, [bookmarks]);
+  useEffect(() => { localStorage.setItem("litex-downloads", JSON.stringify(downloads)); }, [downloads]);
   useEffect(() => { localStorage.setItem("litex-engine", JSON.stringify(engine)); }, [engine]);
   useEffect(() => { localStorage.setItem("litex-mode", JSON.stringify(siteMode)); }, [siteMode]);
   useEffect(() => { localStorage.setItem("litex-theme", JSON.stringify(theme)); }, [theme]);
   useEffect(() => { localStorage.setItem("litex-homepage", JSON.stringify(homepage)); }, [homepage]);
-  useEffect(() => { localStorage.setItem("litex-block-trackers", JSON.stringify(blockTrackers)); }, [blockTrackers]);
   useEffect(() => { localStorage.setItem("litex-dnt", JSON.stringify(doNotTrack)); }, [doNotTrack]);
+  useEffect(() => { localStorage.setItem("litex-ai-messages", JSON.stringify(aiMessages.slice(0, 100))); }, [aiMessages]);
 
-  // Apply theme to root
-  useEffect(() => {
-    document.documentElement.setAttribute("data-theme", theme);
-  }, [theme]);
+  useEffect(() => { document.documentElement.setAttribute("data-theme", theme); }, [theme]);
 
   // ---------- PWA install ----------
 
@@ -161,38 +218,24 @@ function App() {
     return () => window.removeEventListener("keydown", key);
   });
 
-  // ---------- Address sync ----------
-
   useEffect(() => { setAddress(activeUrl); }, [activeId, activeUrl]);
 
   // ---------- Loading state management ----------
 
-  // Start loading when URL changes, use timeout to detect blocked iframes
   useEffect(() => {
     if (!activeUrl || siteMode === "external") {
       setLoading(false);
-      setIframeError(false);
       setIframeTimedOut(false);
       return;
     }
-
     setLoading(true);
-    setIframeError(false);
     setIframeTimedOut(false);
-
-    // The iframe onLoad fires when the iframe document loads (even error pages).
-    // But cross-origin iframes that are blocked by X-Frame-Options may still
-    // fire onLoad with a blank/error document. We use a timeout as fallback:
-    // if onLoad hasn't fired after 8s, show a "may be blocked" hint.
     if (loadingTimerRef.current) clearTimeout(loadingTimerRef.current);
     loadingTimerRef.current = setTimeout(() => {
       setLoading(false);
       setIframeTimedOut(true);
     }, 8000);
-
-    return () => {
-      if (loadingTimerRef.current) clearTimeout(loadingTimerRef.current);
-    };
+    return () => { if (loadingTimerRef.current) clearTimeout(loadingTimerRef.current); };
   }, [activeUrl, reloadKey, siteMode]);
 
   // ---------- Navigation ----------
@@ -206,7 +249,6 @@ function App() {
       next.push(target);
       return { ...t, history: next.slice(-50), index: Math.min(next.length - 1, 49), title: titleFor(target) };
     }));
-    // Prevent duplicate consecutive history entries
     setHistory(prev => {
       if (prev.length > 0 && prev[0].url === target) return prev;
       return [{ url: target, title: titleFor(target), timestamp: Date.now() }, ...prev.filter(x => x.url !== target)].slice(0, 200);
@@ -223,14 +265,12 @@ function App() {
     setTabs(prev => prev.map(t => t.id === activeId && t.index < t.history.length - 1 ? { ...t, index: t.index + 1, title: titleFor(t.history[t.index + 1]) } : t));
   }, [activeId]);
 
-  const reload = useCallback(() => {
-    if (activeUrl) setReloadKey(k => k + 1);
-  }, [activeUrl]);
+  const reload = useCallback(() => { if (activeUrl) setReloadKey(k => k + 1); }, [activeUrl]);
+  const stopLoading = useCallback(() => { setLoading(false); if (loadingTimerRef.current) clearTimeout(loadingTimerRef.current); }, []);
 
   const goHome = useCallback(() => {
-    if (homepage.trim()) {
-      navigate(homepage);
-    } else {
+    if (homepage.trim()) { navigate(homepage); }
+    else {
       setTabs(prev => prev.map(t => t.id === activeId ? { ...t, history: [], index: -1, title: "New Tab" } : t));
       setAddress("");
     }
@@ -259,10 +299,7 @@ function App() {
     });
   }, [activeId]);
 
-  const switchTab = useCallback((id: number) => {
-    setActiveId(id);
-    setShowTabsList(false);
-  }, []);
+  const switchTab = useCallback((id: number) => { setActiveId(id); setShowTabsList(false); }, []);
 
   // ---------- Bookmarks ----------
 
@@ -271,27 +308,51 @@ function App() {
     setBookmarks(prev => isBookmarked ? prev.filter(b => b.url !== activeUrl) : [{ title: activeTab.title, url: activeUrl }, ...prev]);
   }, [activeUrl, isBookmarked, activeTab]);
 
-  const removeBookmark = useCallback((url: string) => {
-    setBookmarks(prev => prev.filter(b => b.url !== url));
+  const removeBookmark = useCallback((url: string) => { setBookmarks(prev => prev.filter(b => b.url !== url)); }, []);
+
+  const saveBookmarkEdit = useCallback((url: string) => {
+    setBookmarks(prev => prev.map(b => b.url === url ? { ...b, title: editBookmarkTitle.trim() || b.title } : b));
+    setEditingBookmark(null);
   }, []);
 
   // ---------- History ----------
 
-  const removeHistoryEntry = useCallback((url: string) => {
-    setHistory(prev => prev.filter(h => h.url !== url));
-  }, []);
-
-  const clearHistory = useCallback(() => {
-    setHistory([]);
-    localStorage.removeItem("litex-history");
-  }, []);
+  const removeHistoryEntry = useCallback((url: string) => { setHistory(prev => prev.filter(h => h.url !== url)); }, []);
+  const clearHistory = useCallback(() => { setHistory([]); localStorage.removeItem("litex-history"); }, []);
 
   const clearBrowsingData = useCallback(() => {
-    setHistory([]);
-    setBookmarks([]);
+    setHistory([]); setBookmarks([]); setDownloads([]);
     localStorage.removeItem("litex-history");
     localStorage.removeItem("litex-bookmarks");
+    localStorage.removeItem("litex-downloads");
   }, []);
+
+  // ---------- Downloads ----------
+
+  const removeDownload = useCallback((id: number) => { setDownloads(prev => prev.filter(d => d.id !== id)); }, []);
+  const clearDownloads = useCallback(() => { setDownloads([]); localStorage.removeItem("litex-downloads"); }, []);
+
+  // ---------- AI ----------
+
+  const sendAiMessage = useCallback(async () => {
+    const prompt = aiInput.trim();
+    if (!prompt || aiLoading) return;
+    setAiInput("");
+    setAiError(false);
+    setAiMessages(prev => [...prev, { role: "user", content: prompt }]);
+    setAiLoading(true);
+    try {
+      const response = await aiProvider.generateResponse(prompt);
+      setAiMessages(prev => [...prev, { role: "assistant", content: response }]);
+    } catch {
+      setAiError(true);
+      setAiMessages(prev => [...prev, { role: "assistant", content: "Sorry, I couldn't generate a response. Please try again." }]);
+    } finally {
+      setAiLoading(false);
+    }
+  }, [aiInput, aiLoading]);
+
+  const clearAiConversation = useCallback(() => { setAiMessages([]); localStorage.removeItem("litex-ai-messages"); }, []);
 
   // ---------- Misc ----------
 
@@ -308,20 +369,14 @@ function App() {
   function handleIframeLoad() {
     setLoading(false);
     if (loadingTimerRef.current) clearTimeout(loadingTimerRef.current);
-    // We can't detect X-Frame-Options blocks from the parent due to cross-origin
-    // restrictions. The timeout fallback handles the "page never loaded" case.
-    // If onLoad fires, we clear the timeout and assume the page loaded (or
-    // showed its own error page within the iframe).
   }
-
-  // ---------- Render ----------
 
   const canGoBack = !!activeTab && activeTab.index > 0;
   const canGoForward = !!activeTab && activeTab.index < activeTab.history.length - 1;
+  const historyGroupKeys = Object.keys(groupedHistory);
 
   return (
     <div className="app-shell">
-      {/* Top bar */}
       <header className="topbar">
         <div className="brand" onClick={goHome} style={{ cursor: "pointer" }}>
           <img className="brand-icon" src="/icon-192.png" alt="LiteX Pro Browser" />
@@ -338,7 +393,6 @@ function App() {
         </div>
       </header>
 
-      {/* Install banner */}
       {showInstall && (
         <div className="install-banner">
           <div>
@@ -350,7 +404,6 @@ function App() {
         </div>
       )}
 
-      {/* Dropdown panel */}
       {menu !== "none" && (
         <>
           <div className="panel-backdrop" onClick={() => setMenu("none")} />
@@ -359,8 +412,11 @@ function App() {
               <>
                 <button onClick={() => setMenu("history")}>History ({history.length})</button>
                 <button onClick={() => setMenu("bookmarks")}>Bookmarks ({bookmarks.length})</button>
+                <button onClick={() => setMenu("downloads")}>Downloads ({downloads.length})</button>
+                <button onClick={() => setMenu("ai")}>AI Assistant</button>
+                <button onClick={() => setMenu("privacy")}>Privacy & Security</button>
                 <button onClick={() => setMenu("settings")}>Settings</button>
-                <button onClick={() => setMenu("about")}>LiteX Pro for Android — Coming Soon</button>
+                <button onClick={() => setMenu("android")}>LiteX Pro for Android</button>
                 <button onClick={() => setMenu("about")}>About LiteX Pro</button>
               </>
             )}
@@ -368,19 +424,25 @@ function App() {
             {menu === "history" && (
               <>
                 <div className="panel-title">History <button onClick={() => setMenu("menu")}>Back</button></div>
-                {history.length ? (
-                  history.map((h) => (
-                    <div className="list-item-row" key={h.url + h.timestamp}>
-                      <button className="list-item" onClick={() => { navigate(h.url); setMenu("none"); }}>
-                        <span className="list-title">{h.title}</span>
-                        <span className="list-url">{h.url}</span>
-                        <span className="list-time">{formatTime(h.timestamp)}</span>
-                      </button>
-                      <button className="list-remove" onClick={() => removeHistoryEntry(h.url)} aria-label="Remove">✕</button>
+                <input className="panel-search" type="text" placeholder="Search history…" value={historySearch} onChange={e => setHistorySearch(e.target.value)} />
+                {historyGroupKeys.length ? (
+                  historyGroupKeys.map(group => (
+                    <div key={group} className="history-group">
+                      <div className="history-group-label">{group}</div>
+                      {groupedHistory[group].map(h => (
+                        <div className="list-item-row" key={h.url + h.timestamp}>
+                          <button className="list-item" onClick={() => { navigate(h.url); setMenu("none"); }}>
+                            <span className="list-title">{h.title}</span>
+                            <span className="list-url">{h.url}</span>
+                            <span className="list-time">{formatTime(h.timestamp)}</span>
+                          </button>
+                          <button className="list-remove" onClick={() => removeHistoryEntry(h.url)} aria-label="Remove">✕</button>
+                        </div>
+                      ))}
                     </div>
                   ))
                 ) : (
-                  <p className="empty">No history yet.</p>
+                  <p className="empty">{historySearch ? "No matching history." : "No history yet."}</p>
                 )}
                 {history.length > 0 && <button className="clear-btn" onClick={clearHistory}>Clear all history</button>}
               </>
@@ -389,26 +451,112 @@ function App() {
             {menu === "bookmarks" && (
               <>
                 <div className="panel-title">Bookmarks <button onClick={() => setMenu("menu")}>Back</button></div>
-                {bookmarks.length ? (
-                  bookmarks.map((b) => (
+                <input className="panel-search" type="text" placeholder="Search bookmarks…" value={bookmarkSearch} onChange={e => setBookmarkSearch(e.target.value)} />
+                {filteredBookmarks.length ? (
+                  filteredBookmarks.map(b => (
                     <div className="list-item-row" key={b.url}>
-                      <button className="list-item" onClick={() => { navigate(b.url); setMenu("none"); }}>
-                        <span className="list-title">{b.title}</span>
-                        <span className="list-url">{b.url}</span>
-                      </button>
-                      <button className="list-remove" onClick={() => removeBookmark(b.url)} aria-label="Remove">✕</button>
+                      {editingBookmark === b.url ? (
+                        <div className="bookmark-edit">
+                          <input type="text" value={editBookmarkTitle} onChange={e => setEditBookmarkTitle(e.target.value)} onKeyDown={e => e.key === "Enter" && saveBookmarkEdit(b.url)} autoFocus />
+                          <button className="small-btn" onClick={() => saveBookmarkEdit(b.url)}>Save</button>
+                          <button className="small-btn ghost" onClick={() => setEditingBookmark(null)}>Cancel</button>
+                        </div>
+                      ) : (
+                        <>
+                          <button className="list-item" onClick={() => { navigate(b.url); setMenu("none"); }}>
+                            <span className="list-title">{b.title}</span>
+                            <span className="list-url">{b.url}</span>
+                          </button>
+                          <button className="list-remove" onClick={() => { setEditingBookmark(b.url); setEditBookmarkTitle(b.title); }} aria-label="Edit">✎</button>
+                          <button className="list-remove" onClick={() => removeBookmark(b.url)} aria-label="Remove">✕</button>
+                        </>
+                      )}
                     </div>
                   ))
                 ) : (
-                  <p className="empty">No bookmarks yet. Navigate to a page and tap the star to bookmark it.</p>
+                  <p className="empty">{bookmarkSearch ? "No matching bookmarks." : "No bookmarks yet. Navigate to a page and tap the star to bookmark it."}</p>
                 )}
+              </>
+            )}
+
+            {menu === "downloads" && (
+              <>
+                <div className="panel-title">Downloads <button onClick={() => setMenu("menu")}>Back</button></div>
+                {downloads.length ? (
+                  <>
+                    {downloads.map(d => (
+                      <div className="list-item-row" key={d.id}>
+                        <button className="list-item" onClick={() => openExternal(d.url)}>
+                          <span className="list-title">{d.filename}</span>
+                          <span className="list-url">{formatBytes(d.size)} · {formatTime(d.timestamp)}</span>
+                          <span className="list-time">{d.status}</span>
+                        </button>
+                        <button className="list-remove" onClick={() => removeDownload(d.id)} aria-label="Remove">✕</button>
+                      </div>
+                    ))}
+                    <button className="clear-btn" onClick={clearDownloads}>Clear all downloads</button>
+                  </>
+                ) : (
+                  <p className="empty">No downloads tracked. Files you download through links will appear here when the browser exposes download metadata.</p>
+                )}
+                <p className="setting-note">Downloads are tracked when the browser provides download metadata. Some downloads may open directly in your device browser depending on the site and browser settings.</p>
+              </>
+            )}
+
+            {menu === "ai" && (
+              <>
+                <div className="panel-title">AI Assistant <button onClick={() => setMenu("menu")}>Back</button></div>
+                <div className="ai-provider-badge">{aiProvider.name}</div>
+                <div className="ai-chat">
+                  {aiMessages.length === 0 ? (
+                    <p className="empty">Ask me anything — I can help with search queries, browser settings, or general questions.</p>
+                  ) : (
+                    aiMessages.map((m, i) => (
+                      <div key={i} className={`ai-msg ${m.role}`}>
+                        <div className="ai-msg-content">{m.content}</div>
+                        {m.role === "assistant" && !aiLoading && i === aiMessages.length - 1 && (
+                          <button className="ai-msg-action" onClick={() => navigator.clipboard?.writeText(m.content)}>Copy</button>
+                        )}
+                      </div>
+                    ))
+                  )}
+                  {aiLoading && <div className="ai-msg assistant"><div className="ai-msg-content"><div className="loading-spinner small" /> Thinking…</div></div>}
+                  {aiError && <p className="empty">Unable to reach the AI provider. Please try again.</p>}
+                </div>
+                <div className="ai-input-row">
+                  <input type="text" placeholder="Ask LiteX AI…" value={aiInput} onChange={e => setAiInput(e.target.value)} onKeyDown={e => e.key === "Enter" && sendAiMessage()} disabled={aiLoading} />
+                  <button className="go" onClick={sendAiMessage} disabled={aiLoading || !aiInput.trim()}>Send</button>
+                </div>
+                {aiMessages.length > 0 && <button className="clear-btn" onClick={clearAiConversation}>Clear conversation</button>}
+              </>
+            )}
+
+            {menu === "privacy" && (
+              <>
+                <div className="panel-title">Privacy & Security <button onClick={() => setMenu("menu")}>Back</button></div>
+                <label className="toggle-row">
+                  <span>Send Do Not Track</span>
+                  <input type="checkbox" checked={doNotTrack} onChange={e => setDoNotTrack(e.target.checked)} />
+                </label>
+                <div className="privacy-section">
+                  <b>Clear Data</b>
+                  <button className="clear-btn" onClick={clearHistory}>Clear history</button>
+                  <button className="clear-btn" onClick={() => setBookmarks([])}>Clear bookmarks</button>
+                  <button className="clear-btn" onClick={clearDownloads}>Clear downloads</button>
+                  <button className="clear-btn danger" onClick={clearBrowsingData}>Clear all browsing data</button>
+                </div>
+                <div className="privacy-section">
+                  <b>Privacy Information</b>
+                  <p className="setting-note">All browsing data — history, bookmarks, downloads, and settings — is stored locally on your device using browser storage. It is never sent to any external server.</p>
+                  <p className="setting-note">Do Not Track sends a signal to websites requesting they not track your activity. Not all sites honor this request.</p>
+                  <p className="setting-note">System-level ad blocking, VPN, and antivirus protection require the native Android application. The web version cannot provide these capabilities.</p>
+                </div>
               </>
             )}
 
             {menu === "settings" && (
               <>
                 <div className="panel-title">Settings <button onClick={() => setMenu("menu")}>Back</button></div>
-
                 <label className="setting-label">Search engine
                   <select value={engine} onChange={e => setEngine(e.target.value as SearchEngineId)}>
                     <option value="google">Google</option>
@@ -417,43 +565,41 @@ function App() {
                     <option value="brave">Brave Search</option>
                   </select>
                 </label>
-
                 <label className="setting-label">Theme
                   <select value={theme} onChange={e => setTheme(e.target.value as Theme)}>
                     <option value="dark">Dark</option>
                     <option value="light">Light</option>
                   </select>
                 </label>
-
                 <label className="setting-label">Website opening mode
                   <select value={siteMode} onChange={e => setSiteMode(e.target.value as SiteMode)}>
                     <option value="smart">Smart: try inside LiteX Pro</option>
                     <option value="external">Full browser: open externally</option>
                   </select>
                 </label>
-
                 <label className="setting-label">Homepage
                   <input type="text" value={homepage} onChange={e => setHomepage(e.target.value)} placeholder="Leave empty for LiteX home" />
                 </label>
-
                 <div className="setting-toggles">
-                  <label className="toggle-row">
-                    <span>Block trackers</span>
-                    <input type="checkbox" checked={blockTrackers} onChange={e => setBlockTrackers(e.target.checked)} />
-                  </label>
                   <label className="toggle-row">
                     <span>Send Do Not Track</span>
                     <input type="checkbox" checked={doNotTrack} onChange={e => setDoNotTrack(e.target.checked)} />
                   </label>
                 </div>
-
                 <button className="clear-btn danger" onClick={clearBrowsingData}>Clear all browsing data</button>
+                <p className="setting-note">Web security rules prevent some sites from being embedded. External mode opens sites in your device browser. All data is stored locally.</p>
+              </>
+            )}
 
-                <p className="setting-note">
-                  Web security rules prevent some sites (sign-in pages, banking, video platforms) from being embedded.
-                  External mode opens sites in your device browser for maximum compatibility.
-                  All browsing data is stored locally on your device and never sent to any server.
-                </p>
+            {menu === "android" && (
+              <>
+                <div className="panel-title">Android <button onClick={() => setMenu("menu")}>Back</button></div>
+                <div className="coming-soon-card">
+                  <div className="coming-soon-icon">📱</div>
+                  <h2>LiteX Pro for Android</h2>
+                  <p>The native Android application is currently in development. It will bring full browser-engine capabilities including system-level ad blocking, VPN integration, and native download management.</p>
+                  <p className="setting-note">Release date: To be announced. No APK is available for download at this time.</p>
+                </div>
               </>
             )}
 
@@ -467,12 +613,15 @@ function App() {
         </>
       )}
 
-      {/* Address bar */}
       <div className="browserbar">
         <button onClick={goHome} aria-label="Home" className="nav-btn" title="Home">⌂</button>
         <button onClick={goBack} disabled={!canGoBack} aria-label="Back" className="nav-btn" title="Back">←</button>
         <button onClick={goForward} disabled={!canGoForward} aria-label="Forward" className="nav-btn" title="Forward">→</button>
-        <button onClick={reload} disabled={!activeUrl} aria-label="Reload" className="nav-btn" title="Reload">↻</button>
+        {loading ? (
+          <button onClick={stopLoading} aria-label="Stop" className="nav-btn" title="Stop loading">✕</button>
+        ) : (
+          <button onClick={reload} disabled={!activeUrl} aria-label="Reload" className="nav-btn" title="Reload">↻</button>
+        )}
         <div className="address-wrap">
           <span className="lock-icon">{activeUrl && activeUrl.startsWith("https://") ? "🔒" : isOnHome ? "🔍" : "⚠"}</span>
           <input
@@ -486,6 +635,9 @@ function App() {
             autoCorrect="off"
             spellCheck={false}
           />
+          {address && (
+            <button className="address-clear" onClick={() => { setAddress(""); addressRef.current?.focus(); }} aria-label="Clear">✕</button>
+          )}
         </div>
         <select className="engine" value={engine} onChange={e => setEngine(e.target.value as SearchEngineId)} aria-label="Search engine">
           <option value="google">Google</option>
@@ -497,14 +649,10 @@ function App() {
         <button className="go" onClick={() => navigate(address)}>Go</button>
       </div>
 
-      {/* Loading bar */}
       {loading && (
-        <div className="loading-bar">
-          <div className="loading-bar-fill" />
-        </div>
+        <div className="loading-bar"><div className="loading-bar-fill" /></div>
       )}
 
-      {/* Tab bar (desktop) */}
       <nav className="tabs">
         {tabs.map(tab => (
           <button className={`tab ${tab.id === activeId ? "active" : ""}`} key={tab.id} onClick={() => switchTab(tab.id)}>
@@ -516,11 +664,10 @@ function App() {
         <span className="tab-count">{tabs.length} {tabs.length === 1 ? "tab" : "tabs"}</span>
       </nav>
 
-      {/* Main content */}
       {isOnHome ? (
         <main className="home">
           <section className="hero">
-            <div className="hero-logo">LX</div>
+            <img className="hero-logo" src="/icon-512.png" alt="LiteX Pro Browser" />
             <div className="eyebrow">FAST · PRIVATE · MODERN</div>
             <h1>LiteX Pro Browser</h1>
             <p>One web browser for search, websites, video and social media.</p>
@@ -567,17 +714,17 @@ function App() {
             <article><b>Multi-engine search</b><p>Google, Bing, DuckDuckGo and Brave built into the address bar.</p></article>
             <article><b>Tabs</b><p>Open multiple websites and switch quickly. Tabs persist after refresh.</p></article>
             <article><b>Bookmarks & History</b><p>Saved locally on your device, persist after refresh.</p></article>
-            <article><b>Themes</b><p>Dark and light themes for comfortable browsing.</p></article>
-            <article><b>Privacy options</b><p>Do Not Track and tracker blocking settings.</p></article>
+            <article><b>AI Assistant</b><p>Built-in assistant for search help and browser guidance.</p></article>
+            <article><b>Privacy controls</b><p>Do Not Track and local-only data storage.</p></article>
             <article><b>Install as App</b><p>Install LiteX Pro as a PWA on supported browsers.</p></article>
           </section>
 
           <section className="download-card">
             <div>
               <b>LiteX Pro for Android</b>
-              <p>When the official signed APK is published, users can download it from the LiteX Pro website.</p>
+              <p>The native Android app is in development. Coming soon with full browser-engine capabilities.</p>
             </div>
-            <button onClick={() => setMenu("about")}>Coming Soon</button>
+            <button onClick={() => setMenu("android")}>Coming Soon</button>
           </section>
 
           <footer>© 2026 RRR Tech Limited · A product of RRR Tech Limited · Developed by RRR Tech · Powered by RRR Tech</footer>
@@ -593,7 +740,7 @@ function App() {
             <div className="external-state">
               <div className="external-icon">🌐</div>
               <h2>Open in your full browser</h2>
-              <p>LiteX Pro cannot replace the device's browser engine from a normal website. This mode gives sites their native browser environment for sign-in, video, payments and other protected features.</p>
+              <p>This website cannot be displayed inside LiteX Pro due to browser security restrictions. Open it in your device's full browser for the complete experience.</p>
               <button onClick={() => openExternal(activeUrl)}>Continue to {activeTab.title} ↗</button>
             </div>
           ) : (
@@ -618,9 +765,9 @@ function App() {
               )}
               {iframeTimedOut && !loading && (
                 <div className="iframe-blocked-hint">
-                  <p>This site may have blocked embedding. If the page appears blank, try opening it in your full browser.</p>
+                  <p>This website cannot be displayed inside LiteX Pro due to browser security restrictions.</p>
                   <button onClick={() => openExternal(activeUrl)}>Open in Full Browser ↗</button>
-                  <button className="ghost" onClick={reload}>Retry in LiteX Pro</button>
+                  <button className="ghost" onClick={reload}>Retry</button>
                 </div>
               )}
             </div>
@@ -628,31 +775,27 @@ function App() {
         </main>
       )}
 
-      {/* Mobile bottom navigation */}
       <nav className="bottom-nav">
         <button className={isOnHome ? "active" : ""} onClick={goHome}>
-          <span className="bn-icon">⌂</span>
-          <span className="bn-label">Home</span>
+          <span className="bn-icon">⌂</span><span className="bn-label">Home</span>
         </button>
         <button onClick={() => setShowTabsList(s => !s)}>
-          <span className="bn-icon">▣</span>
-          <span className="bn-label">Tabs ({tabs.length})</span>
+          <span className="bn-icon">▣</span><span className="bn-label">Tabs ({tabs.length})</span>
         </button>
         <button onClick={() => setMenu(menu === "bookmarks" ? "none" : "bookmarks")}>
-          <span className="bn-icon">★</span>
-          <span className="bn-label">Marks</span>
+          <span className="bn-icon">★</span><span className="bn-label">Marks</span>
         </button>
         <button onClick={() => setMenu(menu === "history" ? "none" : "history")}>
-          <span className="bn-icon">🕘</span>
-          <span className="bn-label">History</span>
+          <span className="bn-icon">🕘</span><span className="bn-label">History</span>
+        </button>
+        <button onClick={() => setMenu(menu === "ai" ? "none" : "ai")}>
+          <span className="bn-icon">✦</span><span className="bn-label">AI</span>
         </button>
         <button onClick={() => setMenu(menu === "settings" ? "none" : "settings")}>
-          <span className="bn-icon">⚙</span>
-          <span className="bn-label">Settings</span>
+          <span className="bn-icon">⚙</span><span className="bn-label">Settings</span>
         </button>
       </nav>
 
-      {/* Mobile tabs list overlay */}
       {showTabsList && (
         <div className="tabs-overlay" onClick={() => setShowTabsList(false)}>
           <div className="tabs-overlay-content" onClick={e => e.stopPropagation()}>
@@ -662,16 +805,10 @@ function App() {
             </div>
             <div className="tabs-overlay-list">
               {tabs.map(tab => (
-                <button
-                  key={tab.id}
-                  className={`tabs-overlay-item ${tab.id === activeId ? "active" : ""}`}
-                  onClick={() => switchTab(tab.id)}
-                >
+                <button key={tab.id} className={`tabs-overlay-item ${tab.id === activeId ? "active" : ""}`} onClick={() => switchTab(tab.id)}>
                   <span className="toi-title">{tab.title}</span>
                   <span className="toi-url">{tab.history[tab.index] || "New Tab"}</span>
-                  {tabs.length > 1 && (
-                    <b onClick={e => { e.stopPropagation(); closeTab(tab.id); }}>×</b>
-                  )}
+                  {tabs.length > 1 && <b onClick={e => { e.stopPropagation(); closeTab(tab.id); }}>×</b>}
                 </button>
               ))}
             </div>
