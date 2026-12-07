@@ -33,7 +33,7 @@ public class Browser extends Activity {
         super.onCreate(state);
         blockImages = getPreferences(0).getBoolean("lite", false);
         LinearLayout root = new LinearLayout(this);
-        root.setOrientation(1);
+        root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xff113431);
         root.setOnApplyWindowInsetsListener((v,i)->{
             v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom()); return i;
