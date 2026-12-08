@@ -42,3 +42,42 @@ node("text", "Close tab", tap=True)
 node("text", "1")
 node("text", "Nexus GX Pro")
 print("Nexus Home, shortcuts, tabs, grid/list, and More Tools verified.")
+
+# Use a public, non-authenticated test page and an empty emulator profile.
+component = PACKAGE + "/com.rrrtech.browser.Browser"
+url = "https://example.com/"
+adb("shell", "am", "force-stop", PACKAGE)
+adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", url, "-n", component)
+node("text", "Example Domain")
+
+def tools():
+    node("content-desc", "Browser menu", tap=True)
+    node("content-desc", "More tools", tap=True)
+
+tools()
+node("content-desc", "Fit page", tap=True)
+node("text", "Example Domain")
+tools()
+node("content-desc", "Page text", tap=True)
+node("text", "100% (Normal)")
+node("text", "80%", tap=True)
+node("text", "Example Domain")
+prefs = adb("shell", "run-as", PACKAGE, "cat", "shared_prefs/Browser.xml")
+assert 'name="page_text_size" value="80"' in prefs, "Page text size not saved"
+tools()
+node("content-desc", "Page text", tap=True)
+node("text", "100% (Normal)", tap=True)
+tools()
+node("content-desc", "Read later", tap=True)
+node("text", "SAVE THIS PAGE", tap=True)
+tools()
+node("content-desc", "Read later", tap=True)
+node("text", url, tap=True)
+node("text", "REMOVE", tap=True)
+tools()
+node("content-desc", "Read later", tap=True)
+node("text", "No saved pages. Open a website to add it.")
+node("text", "CLOSE", tap=True)
+node("content-desc", "Home", tap=True)
+node("text", "Nexus GX Pro")
+print("HTTPS page, Fit page, saved text-size choice and Read later save/remove checked.")
