@@ -1,0 +1,29 @@
+name: Publish Nexus GX Pro Android public beta
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-nexus-beta.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency: publish-nexus-beta-0-1-0
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: nexus-v0.1.0-beta.1
+      APK: Nexus-GX-Pro-0.1.0-beta.1-Android.apk
+    steps:
+      - name: Verify and publish tested Android package
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/16127464148/zip" > tested.zip
+          echo '1a82d8ae7e42d85d2083b55f76bb4e1da665495eb31c4413b084101b4e5fae22  tested.zip' | sha256sum -c -
+          unzip -p tested.zip app-debug.apk > "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          sha256sum "$APK" > SHA256SUMS.txt
+          gh release create "$TAG" "$APK" SHA256SUMS.txt --target 36ff0e379e77e90fdd11f8e94a8eb03b02332436 --prerelease --title "Nexus GX Pro 0.1.0 – Android public beta 1" --notes "Android 10 or newer. Download the APK below for testing. This debug-signed beta uses a separate application ID. Future test builds may require reinstalling. iOS simulator build passed; no iPhone installation package is included."
