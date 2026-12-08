@@ -1,0 +1,45 @@
+name: Nexus Windows installer
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'desktop/windows/**'
+      - '.github/workflows/nexus-windows.yml'
+permissions:
+  contents: read
+jobs:
+  install-and-browse:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: desktop/windows
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile the per-user Windows setup
+        run: |
+          python build_setup.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" setup.iss
+          exit $LASTEXITCODE
+      - name: Install and exercise the browser through its Start menu entry
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Get-ChildItem out/*Setup.exe).FullName
+          $install = Start-Process $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$env:RUNNER_TEMP\nexus-setup.log`"" -Wait -PassThru
+          if ($install.ExitCode) { Get-Content "$env:RUNNER_TEMP\nexus-setup.log" -Tail 40; throw "Setup exit $($install.ExitCode)" }
+          $start = [Environment]::GetFolderPath('Programs')
+          $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $start 'Nexus GX Pro.lnk'))
+          if (!(Test-Path $shortcut.TargetPath)) { throw 'Start menu target missing' }
+          $app = Start-Process $shortcut.TargetPath -ArgumentList ($shortcut.Arguments + ' --verify-renderer') -WorkingDirectory $shortcut.WorkingDirectory -PassThru
+          if (!$app.WaitForExit(120000)) { $app.Kill(); throw 'Browser timed out' }
+          if ($app.ExitCode) { throw "Browser renderer exit $($app.ExitCode)" }
+          $installed = $shortcut.WorkingDirectory
+          $remove = Start-Process (Join-Path $installed 'unins000.exe') -ArgumentList '/VERYSILENT /NORESTART' -Wait -PassThru
+          if ($remove.ExitCode -or (Test-Path $shortcut.TargetPath)) { throw 'Uninstall failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nexus-Windows-setup
+          path: desktop/windows/out/*Setup.exe
+          if-no-files-found: error
