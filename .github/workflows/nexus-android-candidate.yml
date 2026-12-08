@@ -37,13 +37,69 @@ jobs:
           disable-animations: true
           script: |
             adb install mobile/Android/app/build/outputs/apk/debug/app-debug.apk
-            python3 mobile/tests/android_home_smoke.py
-            adb exec-out screencap -p > nexus-android-home.png
-      - name: Upload verified candidate and Home screenshot
+            python3 - <<'PY'
+            import pathlib
+            import runpy
+            import subprocess
+            import time
+            
+            test = runpy.run_path("mobile/tests/android_home_smoke.py")
+            node, adb = test["node"], test["adb"]
+            out = pathlib.Path("nexus-preview")
+            out.mkdir(exist_ok=True)
+            
+            def capture(name):
+                time.sleep(0.5)
+                data = subprocess.check_output(["adb", "exec-out", "screencap", "-p"])
+                assert data.startswith(bytes.fromhex("89504e470d0a1a0a")), name
+                (out / (name + ".png")).write_bytes(data)
+            
+            def back():
+                adb("shell", "input", "keyevent", "4")
+            
+            def menu():
+                node("content-desc", "Browser menu", tap=True)
+            
+            capture("01-home")
+            node("content-desc", "Search engine: Google", tap=True)
+            node("text", "DuckDuckGo")
+            capture("02-search-engines")
+            back()
+            menu()
+            node("content-desc", "More tools")
+            capture("03-browser-menu")
+            node("content-desc", "More tools", tap=True)
+            node("content-desc", "Reader mode")
+            capture("04-more-tools")
+            node("text", "Cancel", tap=True)
+            node("content-desc", "Tabs", tap=True)
+            node("text", "Grid", tap=True)
+            node("text", "List")
+            capture("05-tab-grid")
+            node("text", "Incognito", tap=True)
+            node("text", "No incognito tabs")
+            capture("06-incognito-tab-manager")
+            node("text", "Back", tap=True)
+            menu()
+            node("text", "Settings", tap=True)
+            node("text", "Speed mode · Off   ›")
+            capture("07-settings")
+            back()
+            menu()
+            node("content-desc", "Downloads", tap=True)
+            node("text", "Android Downloads")
+            capture("08-download-center")
+            back()
+            menu()
+            node("content-desc", "Night", tap=True)
+            node("text", "Nexus GX Pro")
+            capture("09-night-home")
+            PY
+      - name: Upload Android preview and test candidate
         uses: actions/upload-artifact@v4
         with:
           name: Nexus-Android-tested-candidate
           path: |
             mobile/Android/app/build/outputs/apk/debug/app-debug.apk
-            nexus-android-home.png
+            nexus-preview/*.png
           if-no-files-found: error
