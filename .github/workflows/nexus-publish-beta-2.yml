@@ -1,0 +1,57 @@
+name: Publish Nexus Android public beta 2
+on:
+  push:
+    branches: [nexus-android-native-home]
+    paths: ['.github/workflows/nexus-publish-beta-2.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency: nexus-public-beta-2
+jobs:
+  publish:
+    if: github.repository == 'nomirajput280/LiteX-Pro-Browser'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify the exact emulator-tested APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16210179247/zip" > candidate.zip
+          echo 'c09310ea5d68233a59b42bda69374e57906a52950190d08a364715f8ba0f0731  candidate.zip' | sha256sum --check
+          apk=Nexus-GX-Pro-0.1.0-beta.2-Android.apk
+          unzip -p candidate.zip mobile/Android/app/build/outputs/apk/debug/app-debug.apk > "$apk"
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          if [[ ! -x "$sdk/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"
+          fi
+          "$sdk/apksigner" verify --min-sdk-version 29 "$apk"
+          "$sdk/aapt" dump badging "$apk" > badging.txt
+          grep -F "name='com.rrrtech.nexusgx.browser.debug' versionCode='1' versionName='0.1.0-home-preview'" badging.txt
+          grep -Fx "sdkVersion:'29'" badging.txt
+          sha256sum "$apk" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Publish only the Android testing prerelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<'NOTES'
+          Android 10 or later. This is a public **testing beta**, not a stable release or a Play Store build. The APK is debug-signed and uses the separate `com.rrrtech.nexusgx.browser.debug` application ID. An installation of beta 1 may not accept an in-place update because test signatures can differ. Do not remove your old app without backing up anything you need.
+
+          This build adds the redesigned Home, search engine picker, Night Mode, normal and incognito tab manager, Download Center, Reader Mode and per-tab Desktop Site. The VPN shortcut opens Android settings; it does not provide a VPN.
+
+          The exact APK passed the Android 35 emulator startup, Home, tabs and menu checks. Full physical-device testing and production signing are still pending. This release does not include new Windows or iOS builds. Use the attached SHA256SUMS.txt to check the APK.
+          NOTES
+          tag=nexus-v0.1.0-beta.2
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to replace it."
+            exit 1
+          fi
+          gh release create "$tag" \
+            Nexus-GX-Pro-0.1.0-beta.2-Android.apk SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --target 9656930219b047426bc946050849eb5719b2a73c \
+            --title 'Nexus GX Pro 0.1.0 - Android public beta 2' \
+            --prerelease --latest=false --notes-file release-notes.md
