@@ -3,7 +3,10 @@ android {
     namespace 'com.rrrtech.browser'
     compileSdk 35
     buildTypes {
-        debug { applicationIdSuffix '.debug' }
+        debug {
+            applicationIdSuffix '.debug'
+            versionNameSuffix '-home-preview'
+        }
     }
     defaultConfig {
         applicationId 'com.rrrtech.nexusgx.browser'
