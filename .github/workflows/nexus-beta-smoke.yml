@@ -1,0 +1,31 @@
+name: Published Android beta smoke test
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/nexus-beta-smoke.yml'
+      - 'mobile/tests/beta_smoke.py'
+permissions:
+  contents: read
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and verify public beta 1
+        run: |
+          curl -fsSL --retry 3 https://github.com/nomirajput280/LiteX-Pro-Browser/releases/download/nexus-v0.1.0-beta.1/Nexus-GX-Pro-0.1.0-beta.1-Android.apk -o beta.apk
+          echo '03418fdbeb325df642a23a44442bab1c058eb4c6230c8009f6451c61e0b08e7a  beta.apk' | sha256sum -c -
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: python3 mobile/tests/beta_smoke.py
