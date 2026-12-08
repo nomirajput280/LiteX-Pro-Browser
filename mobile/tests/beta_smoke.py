@@ -19,11 +19,20 @@ def find(label, attribute="text", tap=False):
                 print("Verified", label, flush=True)
                 return
         time.sleep(1)
+    print(ET.tostring(root, encoding="unicode")[:18000], flush=True)
     raise AssertionError(label)
 
 adb("install", "-r", "beta.apk")
 adb("shell", "am", "start", "-W", "-n", "com.rrrtech.nexusgx.browser.debug/com.rrrtech.browser.Browser", "-a", "android.intent.action.VIEW", "-d", "https://example.com/")
-find("Example Domain")
+find("1", tap=True)
+for attempt in range(8):
+    xml = adb("shell", "uiautomator", "dump", "/sdcard/tabs.xml")
+    if 'text="Example Domain"' in adb("shell", "cat", "/sdcard/tabs.xml"):
+        break
+    adb("shell", "input", "keyevent", "4")
+    time.sleep(3)
+    find("1", tap=True)
+find("Example Domain", tap=True)
 find("Browser menu", "content-desc", True)
 find("New tab", tap=True)
 find("2", tap=True)
@@ -31,5 +40,5 @@ find("Tabs")
 adb("shell", "input", "keyevent", "4")
 find("Browser menu", "content-desc", True)
 find("Close tab", tap=True)
-find("1")
+find("1", tap=True)
 find("Example Domain")
