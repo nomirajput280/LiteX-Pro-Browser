@@ -27,3 +27,8 @@ This iteration uses the provided screenshots as a layout reference, with Nexus b
 Screenshots and MHTML copies go to Downloads/Nexus. They are disabled in incognito tools. The Downloads shortcut opens Android's download manager for ordinary HTTPS file downloads. VPN settings opens Android's settings with an explanation; Nexus does not provide a tunnel or cloud compression proxy. This preview does not include an ad-filter list, account sync, in-app AI note generation or automatic web-page translation, nor protected media downloads.
 
 Device checklist: light/night themes, engine selector, shortcuts, recents toggle, normal/incognito separation, tab grid/list, default-browser prompt, downloads, offline export, clipboard/manual paste, QR confirm-then-open, and system Back from full screen.
+
+## Download Center, Desktop Site and Reader Mode
+- Download Center tracks new regular Nexus downloads, including queued, active, waiting, failed and completed states. Open a completed file using Android's chooser, or cancel an incomplete transfer with confirmation. Android owns transfers and files; Downloads also has a system view. Incognito transfers are not indexed in Nexus; files explicitly saved there still exist on the device. There is no manual pause/resume or protected-media downloader.
+- Desktop Site changes the current tab's user agent using the installed WebView major version and reloads that page; switch back through More Tools. A site can still choose its own layout. It does not replace the WebView engine.
+- Reader Mode displays article/main text from the open page in a local text-only panel with adjustable type; it does not transmit or retain content. Unsupported or short pages show an unavailable message.

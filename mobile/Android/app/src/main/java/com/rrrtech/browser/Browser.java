@@ -4,6 +4,7 @@ import android.app.*;
 import android.os.*;
 import android.content.*;
 import android.net.Uri;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Typeface;
@@ -32,6 +33,8 @@ import org.json.JSONObject;
 import java.util.*;
 
 public class Browser extends Activity {
+    private static final String TRANSFERS = "nexus_regular_download_ids";
+    private final Set<WebView> desktopTabs = new HashSet<>();
     private final List<WebView> tabs = new ArrayList<>();
     private final Map<WebView,String> profiles = new HashMap<>();
     private static final String RESTORE = "restore_normal_tabs";
@@ -247,6 +250,7 @@ public class Browser extends Activity {
             public void onProgressChanged(WebView v,int n){if(v==active&&!homeTabs.contains(v)){progress.setProgress(n);progress.setVisibility(n==100?View.INVISIBLE:View.VISIBLE);}}
         });
         w.setDownloadListener((link,ua,disposition,mime,bytes)->{
+            final boolean privateTransfer=profiles.containsKey(w);
             if(!https(link)){message("Only HTTPS file downloads are supported.");return;}
             String name=URLUtil.guessFileName(link,disposition,mime).replaceAll("[^\\p{L}\\p{N}._ -]","_");
             new AlertDialog.Builder(this).setTitle("Save download?").setMessage(name+"\n"+Uri.parse(link).getHost()+"\nSaved files remain in Downloads.")
@@ -255,7 +259,11 @@ public class Browser extends Activity {
                     DownloadManager.Request req=new DownloadManager.Request(Uri.parse(link));
                     req.setTitle(name);req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,name);
                     req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                    ((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).enqueue(req);
+                    DownloadManager manager=getSystemService(DownloadManager.class);
+                    if(manager==null){message("Downloads are unavailable on this device.");return;}
+                    long id=manager.enqueue(req);
+                    if(!privateTransfer)rememberTransfer(id);
+                    message(privateTransfer?"Download queued. The file persists in Android Downloads.":"Download queued in Nexus Download Center.");
                 }catch(RuntimeException e){message("Download could not be started.");}
             }).show();
         });
@@ -286,6 +294,7 @@ public class Browser extends Activity {
         saveSession();
     }
     private void close(WebView w){
+        desktopTabs.remove(w);
         pendingTabs.remove(w);
         sessionUrls.remove(w);
         if (lastNormal==w) lastNormal=null;
@@ -429,7 +438,10 @@ public class Browser extends Activity {
     }
     private LinearLayout sheet(String title){
         LinearLayout bg=vertical();bg.setPadding(dp(10),dp(4),dp(10),dp(10));
-        LinearLayout card=vertical();card.setBackground(shape(paper(),24));card.setPadding(dp(8),dp(8),dp(8),dp(8));bg.addView(card);
+        ScrollView sc=new ScrollView(this);
+        sc.setFillViewport(false);
+        bg.addView(sc,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout card=vertical();card.setBackground(shape(paper(),24));card.setPadding(dp(8),dp(8),dp(8),dp(8));sc.addView(card);
         TextView heading=label(title,18,ink());heading.setGravity(Gravity.CENTER);heading.setTypeface(null,Typeface.BOLD);card.addView(heading,new LinearLayout.LayoutParams(-1,dp(40)));
         panel(bg,false);return card;
     }
@@ -491,6 +503,8 @@ public class Browser extends Activity {
                 ()->{dismissPanel();notes();},()->{dismissPanel();savePage();},
                 ()->{dismissPanel();toggleFullscreen();},()->{dismissPanel();findInPage();}
             });
+        tileRow(card,new String[]{"Reader mode",active!=null&&desktopTabs.contains(active)?"Mobile site":"Desktop site"},
+            new String[]{"≡","▱"},new Runnable[]{()->{dismissPanel();readerMode();},()->{dismissPanel();toggleDesktopSite();}});
         tileRow(card,new String[]{"QR scanner","Translate text","AI Markaz"},new String[]{"▧","A↔","AI"},
             new Runnable[]{()->{dismissPanel();scanQr();},()->{dismissPanel();open(false,"https://translate.google.com/");},
                 ()->{dismissPanel();open(false,"https://aimarkaz.xyz/");}});
@@ -657,9 +671,159 @@ public class Browser extends Activity {
             if(homeTabs.contains(active))show(active);
         }).setNegativeButton("Cancel",null).show();
     }
+    private void rememberTransfer(long id){
+        List<Long> ids=transferIds();ids.remove(id);ids.add(0,id);
+        getPreferences(0).edit().putString(TRANSFERS,new JSONArray(ids.subList(0,Math.min(100,ids.size()))).toString()).apply();
+    }
+    private List<Long> transferIds(){
+        List<Long> ids=new ArrayList<>();
+        try{JSONArray saved=new JSONArray(getPreferences(0).getString(TRANSFERS,"[]"));
+            for(int n=0;n<Math.min(saved.length(),100);n++){
+                long id=saved.optLong(n,-1);if(id>=0&&!ids.contains(id))ids.add(id);
+            }
+        }catch(org.json.JSONException ignored){}
+        return ids;
+    }
+    private static final class Transfer {
+        final long id, current, total;final int status;final String title;
+        Transfer(long id,int status,long current,long total,String title){
+            this.id=id;this.status=status;this.current=current;this.total=total;this.title=title;
+        }
+        String detail(){
+            switch(status){
+                case DownloadManager.STATUS_SUCCESSFUL:return "Complete · "+TransferProgress.bytes(total>=0?total:current);
+                case DownloadManager.STATUS_FAILED:return "Failed";
+                case DownloadManager.STATUS_PAUSED:return "Waiting for Android to resume · "+TransferProgress.bytes(current);
+                case DownloadManager.STATUS_PENDING:return "Queued";
+                case DownloadManager.STATUS_RUNNING:
+                    int p=TransferProgress.percent(current,total);
+                    return p<0?TransferProgress.bytes(current)+" downloaded":p+"% · "+TransferProgress.bytes(current)+" / "+TransferProgress.bytes(total);
+                default:return "Status unavailable";
+            }
+        }
+    }
     private void downloads(){
+        LinearLayout parent=vertical();parent.setBackgroundColor(paper());parent.setPadding(dp(15),dp(10),dp(15),dp(10));
+        parent.addView(action("‹     Download Center",21,this::dismissPanel));
+        LinearLayout actions=new LinearLayout(this);parent.addView(actions);
+        TextView refresh=action("Refresh",14,this::downloads);
+        TextView all=action("Android Downloads",14,this::systemDownloads);
+        actions.addView(refresh,new LinearLayout.LayoutParams(0,dp(48),1));
+        actions.addView(all,new LinearLayout.LayoutParams(0,dp(48),1));
+        TextView hint=label("Regular Nexus downloads appear here. Files may also appear in Android Downloads.",13,muted());
+        hint.setPadding(dp(8),dp(8),dp(8),dp(12));parent.addView(hint);
+        ScrollView scroll=new ScrollView(this);parent.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout rows=vertical();scroll.addView(rows);
+        rows.addView(label("Checking downloads…",14,muted()));
+        panel(parent,true);Dialog opened=panel;
+        List<Long> ids=transferIds();
+        DownloadManager dm=getSystemService(DownloadManager.class);
+        new Thread(()->{
+            final Map<Long,Transfer> results=new HashMap<>();
+            boolean available=dm!=null;
+            if(available&&!ids.isEmpty()){
+                long[] keys=new long[ids.size()];for(int n=0;n<keys.length;n++)keys[n]=ids.get(n);
+                try(Cursor c=dm.query(new DownloadManager.Query().setFilterById(keys))){
+                    if(c==null)available=false;
+                    else while(c.moveToNext()){
+                        long id=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_ID));
+                        if(!ids.contains(id))continue;
+                        String name=c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE));
+                        results.put(id,new Transfer(id,c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)),
+                            c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)),
+                            c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)),name==null||name.isEmpty()?"Download":name));
+                    }
+                }catch(RuntimeException ignored){available=false;}
+            }
+            final boolean read=available;
+            runOnUiThread(()->{
+                if(isFinishing()||isDestroyed()||panel!=opened||!opened.isShowing())return;
+                rows.removeAllViews();
+                if(!read){rows.addView(label("Download Center unavailable. Try Android Downloads.",14,muted()));return;}
+                if(results.isEmpty()){rows.addView(label("No recent Nexus downloads. Older files may be in Android Downloads.",14,muted()));return;}
+                for(long id:ids){
+                    Transfer t=results.get(id);if(t==null)continue;
+                    LinearLayout row=vertical();row.setPadding(dp(10),dp(7),dp(10),dp(3));row.setBackground(shape(tint(),14));
+                    LinearLayout.LayoutParams space=new LinearLayout.LayoutParams(-1,-2);space.bottomMargin=dp(8);rows.addView(row,space);
+                    TextView title=label(t.title,16,ink());title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);row.addView(title);
+                    row.addView(label(t.detail(),13,muted()));
+                    int percent=TransferProgress.percent(t.current,t.total);
+                    if(t.status==DownloadManager.STATUS_RUNNING&&percent>=0){
+                        ProgressBar progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setProgress(percent);
+                        row.addView(progress,new LinearLayout.LayoutParams(-1,dp(5)));
+                    }
+                    if(t.status==DownloadManager.STATUS_SUCCESSFUL)row.addView(action("Open file",13,()->openTransfer(dm,t.id)));
+                    if(t.status==DownloadManager.STATUS_PENDING||t.status==DownloadManager.STATUS_RUNNING||t.status==DownloadManager.STATUS_PAUSED)
+                        row.addView(action("Cancel download",13,()->cancelTransfer(dm,t)));
+                }
+            });
+        },"nexus-downloads").start();
+    }
+    private void openTransfer(DownloadManager dm,long id){
+        try{
+            Uri uri=dm.getUriForDownloadedFile(id);
+            if(uri==null||!"content".equals(uri.getScheme())){message("File is unavailable. Check Android Downloads.");return;}
+            String mime=dm.getMimeTypeForDownloadedFile(id);
+            Intent open=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,mime==null?"application/octet-stream":mime);
+            open.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(open,"Open downloaded file"));
+        }catch(RuntimeException e){message("Could not open this file. Check Android Downloads.");}
+    }
+    private void cancelTransfer(DownloadManager dm,Transfer t){
+        new AlertDialog.Builder(this).setTitle("Cancel download?")
+            .setMessage("This stops the download and removes any downloaded copy of this transfer.")
+            .setNegativeButton("Keep",null).setPositiveButton("Cancel download",(d,i)->{
+                try{
+                    if(dm.remove(t.id)>0){List<Long> ids=transferIds();ids.remove(t.id);
+                        getPreferences(0).edit().putString(TRANSFERS,new JSONArray(ids).toString()).apply();}
+                    downloads();
+                }catch(RuntimeException e){message("Could not cancel this download.");}
+            }).show();
+    }
+    private void systemDownloads(){
         try{startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS));}
         catch(ActivityNotFoundException e){message("This device does not provide a Downloads screen.");}
+    }
+    private void toggleDesktopSite(){
+        if(!webPage()){message("Open an HTTPS page first.");return;}
+        if(desktopTabs.remove(active)){
+            active.getSettings().setUserAgentString(null);
+            message("Mobile layout requested");
+        }else{
+            String desktop=TransferProgress.desktopUserAgent(WebSettings.getDefaultUserAgent(this));
+            if(desktop.isEmpty()){message("Desktop layout is unavailable with this WebView.");return;}
+            desktopTabs.add(active);active.getSettings().setUserAgentString(desktop);
+            message("Desktop layout requested; sites can still adapt to your screen");
+        }
+        active.reload();
+    }
+    private void readerMode(){
+        if(!webPage()){message("Open an article first.");return;}
+        WebView origin=active;String url=origin.getUrl();
+        String js="(function(){const main=document.querySelector('article, [role=main], main');"
+                +"if(!main)return null;return {t:(document.title||'Reader mode').slice(0,160),"
+                +"b:(main.innerText||'').trim().slice(0,50000)};})()";
+        origin.evaluateJavascript(js,raw->{
+            if(isFinishing()||isDestroyed()||origin!=active||!webPage()||!Objects.equals(url,origin.getUrl()))return;
+            try{
+                JSONObject value=new JSONObject(raw==null?"null":raw);
+                String article=value.optString("b","");
+                if(article.length()<120){message("Reader mode did not find enough article text.");return;}
+                showArticle(value.optString("t","Reader mode"),article);
+            }catch(org.json.JSONException ignored){message("Reader mode is unavailable for this page.");}
+        });
+    }
+    private void showArticle(String title,String text){
+        LinearLayout body=vertical();body.setBackgroundColor(paper());body.setPadding(dp(17),dp(12),dp(17),dp(10));
+        body.addView(action("‹     Reader mode",20,this::dismissPanel));
+        ScrollView scroll=new ScrollView(this);body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout content=vertical();scroll.addView(content);
+        TextView header=label(title,26,ink());header.setTypeface(null,Typeface.BOLD);header.setPadding(0,dp(8),0,dp(13));content.addView(header);
+        TextView article=label(text,18,ink());article.setLineSpacing(dp(6),1f);article.setTextIsSelectable(true);content.addView(article);
+        LinearLayout controls=new LinearLayout(this);body.addView(controls);
+        controls.addView(action("A−",16,()->article.setTextSize(Math.max(14,article.getTextSize()/getResources().getDisplayMetrics().scaledDensity-2))),new LinearLayout.LayoutParams(0,dp(48),1));
+        controls.addView(action("A+",16,()->article.setTextSize(Math.min(32,article.getTextSize()/getResources().getDisplayMetrics().scaledDensity+2))),new LinearLayout.LayoutParams(0,dp(48),1));
+        panel(body,true);
     }
     private void updateNavigation(){
         if(active==null)return;
