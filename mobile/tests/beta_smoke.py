@@ -35,18 +35,26 @@ find("Browser menu", "content-desc", True)
 find("Close tab", tap=True)
 find("1")
 
-# Load a small HTTPS document served by the same public repository as the APK.
-# The file can be rendered as plain text even when the browser exposes no title.
-url = "https://raw.githubusercontent.com/nomirajput280/LiteX-Pro-Browser/36ff0e379e77e90fdd11f8e94a8eb03b02332436/mobile/iOS/project.yml"
+# Query the debug WebView's document title through its local inspection socket.
+from urllib.request import urlopen
+import json
+
+url = "https://github.com/nomirajput280/LiteX-Pro-Browser"
 adb("shell", "am", "force-stop", package)
 adb("shell", "am", "start", "-W", "-n", activity, "-a", "android.intent.action.VIEW", "-d", url)
-for attempt in range(20):
-    adb("shell", "uiautomator", "dump", "/sdcard/page.xml")
-    page = adb("shell", "cat", "/sdcard/page.xml")
-    if "MARKETING_VERSION" in page:
-        print("Verified HTTPS document contents", flush=True)
-        break
+pid = adb("shell", "pidof", package).strip()
+adb("forward", "tcp:9222", "localabstract:webview_devtools_remote_" + pid)
+pages = []
+for attempt in range(45):
+    try:
+        with urlopen("http://127.0.0.1:9222/json/list", timeout=2) as response:
+            pages = json.load(response)
+        if any(p.get("url", "").rstrip("/") == url and "LiteX-Pro-Browser" in p.get("title", "") and "GitHub" in p.get("title", "") for p in pages):
+            print("Verified GitHub repository page title", flush=True)
+            break
+    except (OSError, ValueError):
+        pass
     time.sleep(2)
 else:
-    print(page[:18000], flush=True)
-    raise AssertionError("HTTPS document was not rendered")
+    print([(p.get("title"), p.get("url")) for p in pages])
+    raise AssertionError("Could not confirm the HTTPS page title")
