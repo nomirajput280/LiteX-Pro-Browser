@@ -1,0 +1,49 @@
+name: Nexus Android candidate QA
+on:
+  workflow_dispatch:
+  push:
+    branches: [nexus-android-native-home]
+    paths:
+      - 'mobile/Android/**'
+      - 'mobile/tests/android_home_smoke.py'
+      - '.github/workflows/nexus-android-candidate.yml'
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
+      - run: bash gradlew assembleDebug lintRelease
+        working-directory: mobile/Android
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: |
+            adb install mobile/Android/app/build/outputs/apk/debug/app-debug.apk
+            python3 mobile/tests/android_home_smoke.py
+            adb exec-out screencap -p > nexus-android-home.png
+      - name: Upload verified candidate and Home screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nexus-Android-tested-candidate
+          path: |
+            mobile/Android/app/build/outputs/apk/debug/app-debug.apk
+            nexus-android-home.png
+          if-no-files-found: error
