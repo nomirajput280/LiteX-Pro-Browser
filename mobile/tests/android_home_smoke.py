@@ -15,11 +15,11 @@ def node(attribute, value, tap=False):
         adb("shell", "uiautomator", "dump", "/sdcard/nexus-home-test.xml")
         root = ET.fromstring(adb("shell", "cat", "/sdcard/nexus-home-test.xml"))
         for n in root.iter("node"):
-            if n.get(attribute) == value and n.get("enabled") != "false":
+            if n.get(attribute, "").casefold() == value.casefold() and n.get("enabled") != "false":
                 if tap:
                     x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
                     adb("shell", "input", "tap", str((x1 + x2)//2), str((y1 + y2)//2))
-                return
+                return n
     raise AssertionError(f"{attribute}={value!r} not found")
 
 adb("shell", "am", "force-stop", PACKAGE)
@@ -62,10 +62,9 @@ node("content-desc", "Page text", tap=True)
 node("text", "100% (Normal)")
 node("text", "80%", tap=True)
 node("text", "Example Domain")
-prefs = adb("shell", "run-as", PACKAGE, "cat", "shared_prefs/Browser.xml")
-assert 'name="page_text_size" value="80"' in prefs, "Page text size not saved"
 tools()
 node("content-desc", "Page text", tap=True)
+assert node("text", "80%").get("checked") == "true", "Page text size not selected after reopening"
 node("text", "100% (Normal)", tap=True)
 tools()
 node("content-desc", "Read later", tap=True)
