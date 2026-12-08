@@ -34,6 +34,10 @@ import java.util.*;
 
 public class Browser extends Activity {
     private static final String TRANSFERS = "nexus_regular_download_ids";
+    private static final String PAGE_TEXT_SIZE = "page_text_size";
+    private static final String READING_LIST = "reading_list";
+    private static final int[] PAGE_TEXT_SIZES = {80, 90, 100, 115, 130, 150};
+    private final Map<WebView, Float> overviewScale = new HashMap<>();
     private final Set<WebView> desktopTabs = new HashSet<>();
     private final List<WebView> tabs = new ArrayList<>();
     private final Map<WebView,String> profiles = new HashMap<>();
@@ -230,13 +234,19 @@ public class Browser extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setJavaScriptEnabled(true);settings.setDomStorageEnabled(true);settings.setSafeBrowsingEnabled(true);
         settings.setBuiltInZoomControls(true);settings.setDisplayZoomControls(false);settings.setUseWideViewPort(true);
-        settings.setLoadWithOverviewMode(true);settings.setBlockNetworkImage(blockImages);
+        settings.setLoadWithOverviewMode(true);
+        settings.setTextZoom(pageTextSize());
+        w.setInitialScale(0);
+        settings.setBlockNetworkImage(blockImages);
         w.setWebViewClient(new WebViewClient(){
             public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return !https(r.getUrl().toString());}
             public void onPageStarted(WebView v,String url,Bitmap icon){
+                overviewScale.remove(v);
                 if(v==active&&!homeTabs.contains(v))address.setText(url);
             }
+            @SuppressWarnings("deprecation")
             public void onPageFinished(WebView v,String url){
+                if (tabs.contains(v) && https(url)) overviewScale.putIfAbsent(v, v.getScale());
                 if(v==active&&!homeTabs.contains(v))address.setText(url);
                 if(v==active)updateNavigation();
                 if(tabs.contains(v)&&!profiles.containsKey(v)&&https(url)) {
@@ -295,6 +305,7 @@ public class Browser extends Activity {
     }
     private void close(WebView w){
         desktopTabs.remove(w);
+        overviewScale.remove(w);
         pendingTabs.remove(w);
         sessionUrls.remove(w);
         if (lastNormal==w) lastNormal=null;
@@ -508,7 +519,68 @@ public class Browser extends Activity {
         tileRow(card,new String[]{"QR scanner","Translate text","AI Markaz"},new String[]{"▧","A↔","AI"},
             new Runnable[]{()->{dismissPanel();scanQr();},()->{dismissPanel();open(false,"https://translate.google.com/");},
                 ()->{dismissPanel();open(false,"https://aimarkaz.xyz/");}});
+        tileRow(card,new String[]{"Fit page","Page text","Read later"},
+            new String[]{"⊡","Aa","☆"},new Runnable[]{()->{dismissPanel();fitPage();},
+                ()->{dismissPanel();choosePageText();},()->{dismissPanel();readingList();}});
         card.addView(action("Cancel",16,this::dismissPanel));
+    }
+    @SuppressWarnings("deprecation")
+    private void fitPage(){
+        if(!webPage()){message("Open a website first.");return;}
+        if(desktopTabs.contains(active)){toggleDesktopSite();return;}
+        Float baseline = overviewScale.get(active);
+        float current = active.getScale();
+        if (baseline == null || !Float.isFinite(baseline) || baseline <= 0 || current <= 0) {
+            message("Wait for the page to finish loading.");return;
+        }
+        float factor = Math.max(0.01f, Math.min(100f, baseline / current));
+        if(Math.abs(factor - 1f) > 0.015f) active.zoomBy(factor);
+        message("Page fit restored. Use Page text for smaller letters.");
+    }
+    private int pageTextSize(){
+        int saved=getPreferences(0).getInt(PAGE_TEXT_SIZE,100);
+        for(int size:PAGE_TEXT_SIZES)if(size==saved)return size;
+        return 100;
+    }
+    private void choosePageText(){
+        final int saved=pageTextSize();
+        int selection=0;
+        String[] options=new String[PAGE_TEXT_SIZES.length];
+        for(int i=0;i<options.length;i++){
+            int value=PAGE_TEXT_SIZES[i];
+            options[i]=value==100?"100% (Normal)":value+"%";
+            if(value==saved)selection=i;
+        }
+        new AlertDialog.Builder(this).setTitle("Page text size").setSingleChoiceItems(options,selection,(dialog,index)->{
+            int size=PAGE_TEXT_SIZES[index];
+            getPreferences(0).edit().putInt(PAGE_TEXT_SIZE,size).apply();
+            for(WebView w:tabs)w.getSettings().setTextZoom(size);
+            dialog.dismiss();message("Page text: "+size+"%");
+        }).setNegativeButton("Cancel",null).show();
+    }
+    private void readingList(){
+        if (profiles.containsKey(active)) {message("Read later is unavailable in incognito.");return;}
+        List<String> saved=entries(READING_LIST);
+        boolean canSave=webPage();
+        AlertDialog.Builder picker=new AlertDialog.Builder(this).setTitle("Read later").setNegativeButton("Close",null);
+        if(canSave)picker.setPositiveButton("Save this page",(dialog,which)->{
+            if(webPage()&&!profiles.containsKey(active)){
+                remember(READING_LIST,active.getUrl());message("Saved on this device");
+            }
+        });
+        if(saved.isEmpty())picker.setMessage("No saved pages. Open a website to add it.");
+        else picker.setItems(saved.toArray(new String[0]),(dialog,which)->{
+            String url=saved.get(which);
+            if(!https(url))return;
+            new AlertDialog.Builder(this).setTitle("Saved page").setMessage(url)
+                .setPositiveButton("Open",(d,i)->navigate(url)).setNegativeButton("Cancel",null)
+                .setNeutralButton("Remove",(d,i)->{
+                    List<String> updated=entries(READING_LIST);updated.remove(url);
+                    getPreferences(0).edit().putString(READING_LIST,new JSONArray(updated).toString()).apply();
+                    message("Removed from Read later");
+                }).show();
+        });
+        picker.show();
     }
     private void scanQr(){
         boolean privateMode=profiles.containsKey(active);
@@ -539,6 +611,8 @@ public class Browser extends Activity {
         setting(rows,"Notification settings",()->systemSettings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
         setting(rows,"Search settings · "+ENGINES[engineIndex()],()->{dismissPanel();chooseEngine();});
         setting(rows,"Themes",this::themes);
+        setting(rows,"Page text size · "+pageTextSize()+"%",()->{dismissPanel();choosePageText();});
+        setting(rows,"Read later",()->{dismissPanel();readingList();});
         setting(rows,"Clear browsing history",this::clearHistory);
         setting(rows,"About Nexus",()->new AlertDialog.Builder(this).setTitle("Nexus GX Pro").setMessage("RRR Tech Limited\nAndroid preview · based on Android System WebView").setPositiveButton("OK",null).show());
         panel(content,true);
