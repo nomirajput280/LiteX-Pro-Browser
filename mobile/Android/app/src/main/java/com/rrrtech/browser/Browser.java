@@ -16,7 +16,9 @@ import java.util.*;
 public class Browser extends Activity {
     private final List<WebView> tabs = new ArrayList<>();
     private final Map<WebView,String> profiles = new HashMap<>();
+    private final Set<WebView> homeTabs = new HashSet<>();
     private FrameLayout page;
+    private Button backButton, forwardButton;
     private EditText address;
     private ProgressBar progress;
     private Button count;
@@ -26,8 +28,9 @@ public class Browser extends Activity {
     private static final String[] SEARCH = {"https://www.google.com/search?q=", "https://www.bing.com/search?q=", "https://duckduckgo.com/?q=", "https://search.brave.com/search?q=", "https://search.yahoo.com/search?p=", "https://www.ecosia.org/search?q="};
     private static final String[] SITES = {"Facebook", "Instagram", "YouTube", "TikTok"};
     private static final String[] URLS = {"https://www.facebook.com", "https://www.instagram.com", "https://www.youtube.com", "https://www.tiktok.com"};
-    private String engine(){return SEARCH[getPreferences(0).getInt("engine", 0)];}
-    private String home(){return engine().split("\\?",2)[0].replaceAll("/search$", "/");}
+    private int engineIndex(){int i=getPreferences(0).getInt("engine",0);return i>=0&&i<ENGINES.length?i:0;}
+    private String engine(){return SEARCH[engineIndex()];}
+
 
     public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -50,24 +53,97 @@ public class Browser extends Activity {
         root.addView(bar);
         progress = new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
         root.addView(progress); page=new FrameLayout(this); root.addView(page,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout navigation = new LinearLayout(this);
+        backButton = navButton(navigation, "Back", this::back);
+        navButton(navigation, "Home", () -> { homeTabs.add(active); show(active); });
+        forwardButton = navButton(navigation, "Forward", this::forward);
+        navButton(navigation, "New tab", () -> open(false, null));
+        root.addView(navigation);
+        root.setFocusableInTouchMode(true);
+        root.requestFocus();
         setContentView(root);
         if (supportsProfiles()) {
             ProfileStore store=ProfileStore.getInstance();
             for(String name:store.getAllProfileNames()) if(name.startsWith("rrr-private-")) store.deleteProfile(name);
         }
         String first=getIntent().getDataString();
-        open(false,https(first)?first:home());
+        open(false,https(first)?first:null);
     }
     private boolean supportsProfiles(){return WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE);}
     private Button button(LinearLayout row,String name,Runnable action){
         Button b=new Button(this); b.setText(name); b.setMinWidth(0); b.setMinimumWidth(0);
         b.setOnClickListener(v->action.run()); row.addView(b); return b;
     }
+    private Button navButton(LinearLayout row, String label, Runnable action) {
+        Button b = button(row, label, action);
+        b.setLayoutParams(new LinearLayout.LayoutParams(0, dp(48), 1));
+        b.setTextSize(12);
+        b.setAllCaps(false);
+        return b;
+    }
+    private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+    private TextView homeText(String value, int size, int color) {
+        TextView text = new TextView(this);
+        text.setText(value);
+        text.setTextSize(size);
+        text.setTextColor(color);
+        text.setGravity(Gravity.CENTER);
+        text.setPadding(dp(8), dp(6), dp(8), dp(6));
+        return text;
+    }
+    private View homeView() {
+        final boolean privateMode = profiles.containsKey(active);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(0xff0b2423);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setGravity(Gravity.CENTER_HORIZONTAL);
+        body.setPadding(dp(20), dp(36), dp(20), dp(24));
+        scroll.addView(body);
+        body.addView(homeText(privateMode ? "NEXUS GX PRO · PRIVATE" : "NEXUS GX PRO", 30, 0xffe8fff6));
+        if (privateMode) body.addView(homeText("Private tabs do not save browsing history on this device.", 15, 0xffa3d6ca));
+        EditText search = new EditText(this);
+        search.setSingleLine(true);
+        search.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        search.setImeOptions(EditorInfo.IME_ACTION_GO);
+        search.setHint("Search or enter an HTTPS address");
+        search.setTextColor(0xffe8fff6);
+        search.setHintTextColor(0xffa3d6ca);
+        body.addView(search, new LinearLayout.LayoutParams(-1, dp(56)));
+        search.setOnEditorActionListener((v, id, event) -> { navigate(search.getText().toString()); return true; });
+        Button go = button(body, "Search", () -> navigate(search.getText().toString()));
+        go.setAllCaps(false);
+        go.setMinHeight(dp(48));
+        button(body, "Search engine: " + ENGINES[engineIndex()], this::chooseEngine).setAllCaps(false);
+        if (!privateMode) {
+            body.addView(homeText("Quick links", 16, 0xffa3d6ca));
+            for (int i = 0; i < SITES.length; i += 2) {
+                LinearLayout row = new LinearLayout(this);
+                body.addView(row, new LinearLayout.LayoutParams(-1, -2));
+                for (int j = i; j < Math.min(i + 2, SITES.length); j++) {
+                    final int index = j;
+                    navButton(row, SITES[index], () -> navigate(URLS[index]));
+                }
+            }
+            LinearLayout tools = new LinearLayout(this);
+            body.addView(tools, new LinearLayout.LayoutParams(-1, -2));
+            navButton(tools, "Bookmarks", () -> library("bookmarks"));
+            navButton(tools, "History", () -> library("history"));
+            navButton(tools, "Downloads", this::downloads);
+        }
+        return scroll;
+    }
     private boolean https(String s){if(s==null)return false; Uri u=Uri.parse(s); return "https".equalsIgnoreCase(u.getScheme()) && u.getHost()!=null;}
     private void navigate(String s){
         s=s.trim(); if(s.isEmpty())return;
         if(!https(s)) s=s.matches("[A-Za-z0-9.-]+\\.[A-Za-z]{2,}([/:?#][^ ]*)?")?"https://"+s:engine()+Uri.encode(s);
-        active.loadUrl(s); active.requestFocus();
+        if(active==null)return;
+        if(homeTabs.remove(active))show(active);
+        active.loadUrl(s);
+        active.requestFocus();
+        android.view.inputmethod.InputMethodManager keyboard=getSystemService(android.view.inputmethod.InputMethodManager.class);
+        if(keyboard!=null)keyboard.hideSoftInputFromWindow(address.getWindowToken(),0);
     }
     private void open(boolean privateMode,String url){
         if(tabs.size()>=16){message("Close a tab first (16 open).");return;}
@@ -85,14 +161,15 @@ public class Browser extends Activity {
         settings.setLoadWithOverviewMode(true);settings.setBlockNetworkImage(blockImages);
         w.setWebViewClient(new WebViewClient(){
             public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return !https(r.getUrl().toString());}
-            public void onPageStarted(WebView v,String url,Bitmap icon){if(v==active)address.setText(url);}
+            public void onPageStarted(WebView v,String url,Bitmap icon){if(v==active&&!homeTabs.contains(v))address.setText(url);}
             public void onPageFinished(WebView v,String url){
-                if(v==active)address.setText(url);
+                if(v==active&&!homeTabs.contains(v))address.setText(url);
+                if(v==active)updateNavigation();
                 if(!profiles.containsKey(v)&&https(url)) remember("history",url);
             }
         });
         w.setWebChromeClient(new WebChromeClient(){
-            public void onProgressChanged(WebView v,int n){if(v==active){progress.setProgress(n);progress.setVisibility(n==100?View.INVISIBLE:View.VISIBLE);}}
+            public void onProgressChanged(WebView v,int n){if(v==active&&!homeTabs.contains(v)){progress.setProgress(n);progress.setVisibility(n==100?View.INVISIBLE:View.VISIBLE);}}
         });
         w.setDownloadListener((link,ua,disposition,mime,bytes)->{
             if(!https(link)){message("Only HTTPS file downloads are supported.");return;}
@@ -107,20 +184,30 @@ public class Browser extends Activity {
                 }catch(RuntimeException e){message("Download could not be started.");}
             }).show();
         });
-        tabs.add(w);show(w);w.loadUrl(url);
+        tabs.add(w);
+        if (url == null) homeTabs.add(w);
+        show(w);
+        if (url != null) w.loadUrl(url);
     }
     private void show(WebView w){
-        if(active!=null)active.onPause();page.removeAllViews();active=w;page.addView(w);w.onResume();
-        count.setText((profiles.containsKey(w)?"P ":"")+tabs.size());address.setText(w.getUrl());
-        progress.setProgress(w.getProgress());progress.setVisibility(w.getProgress()==100?View.INVISIBLE:View.VISIBLE);
+        if(active!=null)active.onPause();
+        page.removeAllViews();
+        active=w;
+        boolean home=homeTabs.contains(w);
+        if(home)page.addView(homeView());else{page.addView(w);w.onResume();}
+        count.setText((profiles.containsKey(w)?"P ":"")+tabs.size());
+        address.setText(home?"":w.getUrl());
+        progress.setProgress(w.getProgress());
+        progress.setVisibility(home||w.getProgress()==100?View.INVISIBLE:View.VISIBLE);
+        updateNavigation();
     }
     private void close(WebView w){
-        tabs.remove(w);if(w==active){page.removeAllViews();active=null;}w.stopLoading();w.destroy();
+        homeTabs.remove(w);tabs.remove(w);if(w==active){page.removeAllViews();active=null;}w.stopLoading();w.destroy();
         String profile=profiles.remove(w);if(profile!=null)ProfileStore.getInstance().deleteProfile(profile);
     }
     private void chooseTab(){
-        String[] names=new String[tabs.size()];for(int i=0;i<names.length;i++){WebView w=tabs.get(i);names[i]=(profiles.containsKey(w)?"Private · ":"")+(w.getTitle()==null?"Loading":w.getTitle());}
-        new AlertDialog.Builder(this).setTitle("Tabs").setItems(names,(d,i)->show(tabs.get(i))).setPositiveButton("New tab",(d,i)->open(false,home())).setNeutralButton("Private",(d,i)->open(true,home())).show();
+        String[] names=new String[tabs.size()];for(int i=0;i<names.length;i++){WebView w=tabs.get(i);names[i]=(profiles.containsKey(w)?"Private · ":"")+(homeTabs.contains(w)?"Nexus Home":w.getTitle()==null?"Loading":w.getTitle());}
+        new AlertDialog.Builder(this).setTitle("Tabs").setItems(names,(d,i)->show(tabs.get(i))).setPositiveButton("New tab",(d,i)->open(false,null)).setNeutralButton("Private",(d,i)->open(true,null)).show();
     }
     private List<String> entries(String key){
         List<String> list=new ArrayList<>();
@@ -133,31 +220,62 @@ public class Browser extends Activity {
     }
     private void library(String key){
         List<String> list=entries(key);
-        new AlertDialog.Builder(this).setTitle(key.equals("history")?"History":"Bookmarks").setItems(list.toArray(new String[0]),(d,i)->active.loadUrl(list.get(i))).setNegativeButton("Close",null).show();
+        new AlertDialog.Builder(this).setTitle(key.equals("history")?"History":"Bookmarks").setItems(list.toArray(new String[0]),(d,i)->navigate(list.get(i))).setNegativeButton("Close",null).show();
     }
     private void menu(){
         String[] options={"New tab","Private tab","Close tab","Forward","Reload","Bookmark page","Bookmarks","History","Downloads","Find in page",blockImages?"Show images":"Save data · block images","Share link","Clear history","Search engine","Quick links"};
         new AlertDialog.Builder(this).setTitle("Nexus GX Pro").setItems(options,(d,i)->{
             switch(i){
-                case 0:open(false,home());break;
-                case 1:open(true,home());break;
-                case 2:close(active);if(tabs.isEmpty())open(false,home());else show(tabs.get(tabs.size()-1));break;
-                case 3:if(active.canGoForward())active.goForward();break;
-                case 4:active.reload();break;
-                case 5:if(https(active.getUrl())){remember("bookmarks",active.getUrl());message("Bookmark saved");}break;
+                case 0:open(false,null);break;
+                case 1:open(true,null);break;
+                case 2:close(active);if(tabs.isEmpty())open(false,null);else show(tabs.get(tabs.size()-1));break;
+                case 3:forward();break;
+                case 4:if(!homeTabs.contains(active))active.reload();break;
+                case 5:if(!homeTabs.contains(active)&&https(active.getUrl())){remember("bookmarks",active.getUrl());message("Bookmark saved");}break;
                 case 6:library("bookmarks");break;
                 case 7:library("history");break;
-                case 8:startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS));break;
+                case 8:downloads();break;
                 case 9:EditText term=new EditText(this);new AlertDialog.Builder(this).setTitle("Find text").setView(term).setPositiveButton("Find",(a,b)->active.findAllAsync(term.getText().toString())).show();break;
-                case 10:blockImages=!blockImages;getPreferences(0).edit().putBoolean("lite",blockImages).apply();for(WebView w:tabs)w.getSettings().setBlockNetworkImage(blockImages);active.reload();break;
-                case 11:Intent share=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,active.getUrl());startActivity(Intent.createChooser(share,"Share link"));break;
-                case 13:new AlertDialog.Builder(this).setTitle("Search engine").setItems(ENGINES,(dialog,index)->getPreferences(0).edit().putInt("engine",index).apply()).show();break;
-                case 14:new AlertDialog.Builder(this).setTitle("Quick links").setItems(SITES,(dialog,index)->active.loadUrl(URLS[index])).show();break;
+                case 10:blockImages=!blockImages;getPreferences(0).edit().putBoolean("lite",blockImages).apply();for(WebView w:tabs)w.getSettings().setBlockNetworkImage(blockImages);if(!homeTabs.contains(active))active.reload();break;
+                case 11:if(homeTabs.contains(active)||!https(active.getUrl()))break;Intent share=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,active.getUrl());startActivity(Intent.createChooser(share,"Share link"));break;
+                case 13:chooseEngine();break;
+                case 14:new AlertDialog.Builder(this).setTitle("Quick links").setItems(SITES,(dialog,index)->navigate(URLS[index])).show();break;
                 case 12:new AlertDialog.Builder(this).setMessage("Clear saved browsing history?").setNegativeButton("Cancel",null).setPositiveButton("Clear",(a,b)->getPreferences(0).edit().remove("history").apply()).show();break;
             }
         }).show();
     }
+    private void chooseEngine(){
+        new AlertDialog.Builder(this).setTitle("Search engine").setSingleChoiceItems(ENGINES,engineIndex(),(d,index)->{
+            getPreferences(0).edit().putInt("engine",index).apply();
+            d.dismiss();
+            if(homeTabs.contains(active))show(active);
+        }).setNegativeButton("Cancel",null).show();
+    }
+    private void downloads(){
+        try{startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS));}
+        catch(ActivityNotFoundException e){message("This device does not provide a Downloads screen.");}
+    }
+    private void updateNavigation(){
+        if(active==null)return;
+        boolean home=homeTabs.contains(active);
+        backButton.setEnabled(!home||tabs.size()>1);
+        forwardButton.setEnabled(home?https(active.getUrl()):active.canGoForward());
+    }
+    private void back(){
+        if(active==null)return;
+        if(!homeTabs.contains(active)){
+            if(active.canGoBack())active.goBack();
+            else{homeTabs.add(active);show(active);}
+        }else if(tabs.size()>1){close(active);show(tabs.get(tabs.size()-1));}
+        else super.onBackPressed();
+    }
+    private void forward(){
+        if(active==null)return;
+        if(homeTabs.contains(active)){
+            if(https(active.getUrl())){homeTabs.remove(active);show(active);}
+        }else if(active.canGoForward())active.goForward();
+    }
     private void message(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
-    public void onBackPressed(){if(active.canGoBack())active.goBack();else if(tabs.size()>1){close(active);show(tabs.get(tabs.size()-1));}else super.onBackPressed();}
+    public void onBackPressed(){back();}
     protected void onDestroy(){for(WebView w:new ArrayList<>(tabs))close(w);super.onDestroy();}
 }
