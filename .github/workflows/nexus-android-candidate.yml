@@ -37,64 +37,7 @@ jobs:
           disable-animations: true
           script: |
             adb install mobile/Android/app/build/outputs/apk/debug/app-debug.apk
-            python3 - <<'PY'
-            import pathlib
-            import runpy
-            import subprocess
-            import time
-            
-            test = runpy.run_path("mobile/tests/android_home_smoke.py")
-            node, adb = test["node"], test["adb"]
-            out = pathlib.Path("nexus-preview")
-            out.mkdir(exist_ok=True)
-            
-            def capture(name):
-                time.sleep(0.5)
-                data = subprocess.check_output(["adb", "exec-out", "screencap", "-p"])
-                assert data.startswith(bytes.fromhex("89504e470d0a1a0a")), name
-                (out / (name + ".png")).write_bytes(data)
-            
-            def back():
-                adb("shell", "input", "keyevent", "4")
-            
-            def menu():
-                node("content-desc", "Browser menu", tap=True)
-            
-            capture("01-home")
-            node("content-desc", "Search engine: Google", tap=True)
-            node("text", "DuckDuckGo")
-            capture("02-search-engines")
-            back()
-            menu()
-            node("content-desc", "More tools")
-            capture("03-browser-menu")
-            node("content-desc", "More tools", tap=True)
-            node("content-desc", "Reader mode")
-            capture("04-more-tools")
-            node("text", "Cancel", tap=True)
-            node("content-desc", "Tabs", tap=True)
-            node("text", "Grid", tap=True)
-            node("text", "List")
-            capture("05-tab-grid")
-            node("text", "Incognito", tap=True)
-            node("text", "No incognito tabs")
-            capture("06-incognito-tab-manager")
-            node("text", "Back", tap=True)
-            menu()
-            node("text", "Settings", tap=True)
-            node("text", "Speed mode · Off   ›")
-            capture("07-settings")
-            back()
-            menu()
-            node("content-desc", "Downloads", tap=True)
-            node("text", "Android Downloads")
-            capture("08-download-center")
-            back()
-            menu()
-            node("content-desc", "Night", tap=True)
-            node("text", "Nexus GX Pro")
-            capture("09-night-home")
-            PY
+            python3 -c 'exec("import pathlib\nimport runpy\nimport subprocess\nimport time\n\ntest = runpy.run_path(\"mobile/tests/android_home_smoke.py\")\nnode, adb = test[\"node\"], test[\"adb\"]\nout = pathlib.Path(\"nexus-preview\")\nout.mkdir(exist_ok=True)\n\ndef capture(name):\n    time.sleep(0.5)\n    data = subprocess.check_output([\"adb\", \"exec-out\", \"screencap\", \"-p\"])\n    assert data.startswith(bytes.fromhex(\"89504e470d0a1a0a\")), name\n    (out / (name + \".png\")).write_bytes(data)\n\ndef back():\n    adb(\"shell\", \"input\", \"keyevent\", \"4\")\n\ndef menu():\n    node(\"content-desc\", \"Browser menu\", tap=True)\n\ncapture(\"01-home\")\nnode(\"content-desc\", \"Search engine: Google\", tap=True)\nnode(\"text\", \"DuckDuckGo\")\ncapture(\"02-search-engines\")\nback()\nmenu()\nnode(\"content-desc\", \"More tools\")\ncapture(\"03-browser-menu\")\nnode(\"content-desc\", \"More tools\", tap=True)\nnode(\"content-desc\", \"Reader mode\")\ncapture(\"04-more-tools\")\nnode(\"text\", \"Cancel\", tap=True)\nnode(\"content-desc\", \"Tabs\", tap=True)\nnode(\"text\", \"Grid\", tap=True)\nnode(\"text\", \"List\")\ncapture(\"05-tab-grid\")\nnode(\"text\", \"Incognito\", tap=True)\nnode(\"text\", \"No incognito tabs\")\ncapture(\"06-incognito-tab-manager\")\nnode(\"text\", \"Back\", tap=True)\nmenu()\nnode(\"text\", \"Settings\", tap=True)\nnode(\"text\", \"Speed mode · Off   ›\")\ncapture(\"07-settings\")\nback()\nmenu()\nnode(\"content-desc\", \"Downloads\", tap=True)\nnode(\"text\", \"Android Downloads\")\ncapture(\"08-download-center\")\nback()\nmenu()\nnode(\"content-desc\", \"Night\", tap=True)\nnode(\"text\", \"Nexus GX Pro\")\ncapture(\"09-night-home\")")'
       - name: Upload Android preview and test candidate
         uses: actions/upload-artifact@v4
         with:
