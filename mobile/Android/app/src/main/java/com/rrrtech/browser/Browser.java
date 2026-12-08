@@ -11,11 +11,18 @@ import android.webkit.*;
 import android.widget.*;
 import androidx.webkit.*;
 import org.json.JSONArray;
+import org.json.JSONObject;
 import java.util.*;
 
 public class Browser extends Activity {
     private final List<WebView> tabs = new ArrayList<>();
     private final Map<WebView,String> profiles = new HashMap<>();
+    private static final String RESTORE = "restore_normal_tabs";
+    private static final String SESSION = "normal_tabs_v1";
+    private final Map<WebView,String> pendingTabs = new HashMap<>();
+    private final Map<WebView,String> sessionUrls = new HashMap<>();
+    private WebView lastNormal;
+    private boolean restoring;
     private final Set<WebView> homeTabs = new HashSet<>();
     private FrameLayout page;
     private Button backButton, forwardButton;
@@ -67,7 +74,9 @@ public class Browser extends Activity {
             for(String name:store.getAllProfileNames()) if(name.startsWith("rrr-private-")) store.deleteProfile(name);
         }
         String first=getIntent().getDataString();
-        open(false,https(first)?first:null);
+        boolean external = https(first);
+        restoreSession(external ? TabSession.MAX_TABS - 1 : TabSession.MAX_TABS);
+        if (external || tabs.isEmpty()) open(false, external ? first : null);
     }
     private boolean supportsProfiles(){return WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE);}
     private Button button(LinearLayout row,String name,Runnable action){
@@ -139,14 +148,16 @@ public class Browser extends Activity {
         s=s.trim(); if(s.isEmpty())return;
         if(!https(s)) s=s.matches("[A-Za-z0-9.-]+\\.[A-Za-z]{2,}([/:?#][^ ]*)?")?"https://"+s:engine()+Uri.encode(s);
         if(active==null)return;
+        if (!profiles.containsKey(active)) sessionUrls.put(active, s);
         if(homeTabs.remove(active))show(active);
         active.loadUrl(s);
+        saveSession();
         active.requestFocus();
         android.view.inputmethod.InputMethodManager keyboard=getSystemService(android.view.inputmethod.InputMethodManager.class);
         if(keyboard!=null)keyboard.hideSoftInputFromWindow(address.getWindowToken(),0);
     }
     private void open(boolean privateMode,String url){
-        if(tabs.size()>=16){message("Close a tab first (16 open).");return;}
+        if(tabs.size()>=TabSession.MAX_TABS){message("Close a tab first (16 open).");return;}
         if(privateMode&&!supportsProfiles()){message("Update Android System WebView to enable isolated private tabs.");return;}
         WebView w=new WebView(this);
         if(privateMode){
@@ -161,11 +172,17 @@ public class Browser extends Activity {
         settings.setLoadWithOverviewMode(true);settings.setBlockNetworkImage(blockImages);
         w.setWebViewClient(new WebViewClient(){
             public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return !https(r.getUrl().toString());}
-            public void onPageStarted(WebView v,String url,Bitmap icon){if(v==active&&!homeTabs.contains(v))address.setText(url);}
+            public void onPageStarted(WebView v,String url,Bitmap icon){
+                if(v==active&&!homeTabs.contains(v))address.setText(url);
+            }
             public void onPageFinished(WebView v,String url){
                 if(v==active&&!homeTabs.contains(v))address.setText(url);
                 if(v==active)updateNavigation();
-                if(!profiles.containsKey(v)&&https(url)) remember("history",url);
+                if(tabs.contains(v)&&!profiles.containsKey(v)&&https(url)) {
+                    sessionUrls.put(v, url);
+                    remember("history",url);
+                    saveSession();
+                }
             }
         });
         w.setWebChromeClient(new WebChromeClient(){
@@ -186,27 +203,88 @@ public class Browser extends Activity {
         });
         tabs.add(w);
         if (url == null) homeTabs.add(w);
-        show(w);
-        if (url != null) w.loadUrl(url);
+        else {
+            pendingTabs.put(w, url);
+            if (!privateMode) sessionUrls.put(w, url);
+        }
+        if (!restoring) show(w);
     }
     private void show(WebView w){
         if(active!=null)active.onPause();
         page.removeAllViews();
         active=w;
+        if (!profiles.containsKey(w)) lastNormal=w;
         boolean home=homeTabs.contains(w);
         if(home)page.addView(homeView());else{page.addView(w);w.onResume();}
         count.setText((profiles.containsKey(w)?"P ":"")+tabs.size());
         address.setText(home?"":w.getUrl());
         progress.setProgress(w.getProgress());
         progress.setVisibility(home||w.getProgress()==100?View.INVISIBLE:View.VISIBLE);
+        String pending = pendingTabs.remove(w);
+        if (!home && pending != null) w.loadUrl(pending);
         updateNavigation();
+        saveSession();
     }
     private void close(WebView w){
+        pendingTabs.remove(w);
+        sessionUrls.remove(w);
+        if (lastNormal==w) lastNormal=null;
         homeTabs.remove(w);tabs.remove(w);if(w==active){page.removeAllViews();active=null;}w.stopLoading();w.destroy();
         String profile=profiles.remove(w);if(profile!=null)ProfileStore.getInstance().deleteProfile(profile);
     }
+    private void restoreSession(int limit) {
+        if (!getPreferences(0).getBoolean(RESTORE, false)) return;
+        restoring = true;
+        try {
+            JSONObject saved = new JSONObject(getPreferences(0).getString(SESSION, "{}"));
+            JSONArray urls = saved.optJSONArray("tabs");
+            if (urls == null) return;
+            for (int i = 0; i < Math.min(urls.length(), limit); i++) {
+                String url = TabSession.restorableUrl(urls.optString(i, ""));
+                open(false, url.isEmpty() ? null : url);
+            }
+            if (!tabs.isEmpty()) show(tabs.get(TabSession.boundedSelection(saved.optInt("selected", 0), tabs.size())));
+        } catch (org.json.JSONException ignored) {
+            // Invalid data should not block startup.
+        } finally {
+            restoring = false;
+        }
+    }
+    private void saveSession() {
+        if (restoring || !getPreferences(0).getBoolean(RESTORE, false)) return;
+        List<TabSession.Entry> entries = new ArrayList<>();
+        for (WebView tab : tabs) {
+            boolean privateTab = profiles.containsKey(tab);
+            entries.add(new TabSession.Entry(privateTab,
+                    privateTab || homeTabs.contains(tab) ? null : sessionUrls.get(tab)));
+        }
+        TabSession snapshot = TabSession.snapshot(entries, tabs.indexOf(active), tabs.indexOf(lastNormal));
+        try {
+            JSONObject data = new JSONObject();
+            data.put("tabs", new JSONArray(snapshot.urls));
+            data.put("selected", snapshot.selected);
+            getPreferences(0).edit().putString(SESSION, data.toString()).apply();
+        } catch (org.json.JSONException ignored) {
+            // All persisted values are bounded strings and an integer.
+        }
+    }
+    private void toggleSessionRestore() {
+        if (getPreferences(0).getBoolean(RESTORE, false)) {
+            getPreferences(0).edit().putBoolean(RESTORE, false).remove(SESSION).apply();
+            message("Tab restore off. Saved session cleared.");
+        } else {
+            new AlertDialog.Builder(this).setTitle("Restore regular tabs?")
+                .setMessage("Regular tab addresses are stored on this device. Private tabs are never saved by this feature.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Enable", (dialog, which) -> {
+                    getPreferences(0).edit().putBoolean(RESTORE, true).apply();
+                    saveSession();
+                    message("Tab restore on");
+                }).show();
+        }
+    }
     private void chooseTab(){
-        String[] names=new String[tabs.size()];for(int i=0;i<names.length;i++){WebView w=tabs.get(i);names[i]=(profiles.containsKey(w)?"Private · ":"")+(homeTabs.contains(w)?"Nexus Home":w.getTitle()==null?"Loading":w.getTitle());}
+        String[] names=new String[tabs.size()];for(int i=0;i<names.length;i++){WebView w=tabs.get(i);names[i]=(profiles.containsKey(w)?"Private · ":"")+(homeTabs.contains(w)?"Nexus Home":pendingTabs.containsKey(w)?Uri.parse(pendingTabs.get(w)).getHost():w.getTitle()==null?"Loading":w.getTitle());}
         new AlertDialog.Builder(this).setTitle("Tabs").setItems(names,(d,i)->show(tabs.get(i))).setPositiveButton("New tab",(d,i)->open(false,null)).setNeutralButton("Private",(d,i)->open(true,null)).show();
     }
     private List<String> entries(String key){
@@ -223,7 +301,7 @@ public class Browser extends Activity {
         new AlertDialog.Builder(this).setTitle(key.equals("history")?"History":"Bookmarks").setItems(list.toArray(new String[0]),(d,i)->navigate(list.get(i))).setNegativeButton("Close",null).show();
     }
     private void menu(){
-        String[] options={"New tab","Private tab","Close tab","Forward","Reload","Bookmark page","Bookmarks","History","Downloads","Find in page",blockImages?"Show images":"Save data · block images","Share link","Clear history","Search engine","Quick links"};
+        String[] options={"New tab","Private tab","Close tab","Forward","Reload","Bookmark page","Bookmarks","History","Downloads","Find in page",blockImages?"Show images":"Save data · block images","Share link","Clear history","Search engine","Quick links",getPreferences(0).getBoolean(RESTORE,false)?"Turn off tab restore":"Restore tabs on startup"};
         new AlertDialog.Builder(this).setTitle("Nexus GX Pro").setItems(options,(d,i)->{
             switch(i){
                 case 0:open(false,null);break;
@@ -239,6 +317,7 @@ public class Browser extends Activity {
                 case 10:blockImages=!blockImages;getPreferences(0).edit().putBoolean("lite",blockImages).apply();for(WebView w:tabs)w.getSettings().setBlockNetworkImage(blockImages);if(!homeTabs.contains(active))active.reload();break;
                 case 11:if(homeTabs.contains(active)||!https(active.getUrl()))break;Intent share=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,active.getUrl());startActivity(Intent.createChooser(share,"Share link"));break;
                 case 13:chooseEngine();break;
+                case 15:toggleSessionRestore();break;
                 case 14:new AlertDialog.Builder(this).setTitle("Quick links").setItems(SITES,(dialog,index)->navigate(URLS[index])).show();break;
                 case 12:new AlertDialog.Builder(this).setMessage("Clear saved browsing history?").setNegativeButton("Cancel",null).setPositiveButton("Clear",(a,b)->getPreferences(0).edit().remove("history").apply()).show();break;
             }
@@ -277,5 +356,6 @@ public class Browser extends Activity {
     }
     private void message(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     public void onBackPressed(){back();}
+    protected void onPause(){saveSession();super.onPause();}
     protected void onDestroy(){for(WebView w:new ArrayList<>(tabs))close(w);super.onDestroy();}
 }
