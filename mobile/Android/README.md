@@ -20,3 +20,10 @@ javac -d /tmp/nexus-session-test mobile/Android/app/src/main/java/com/rrrtech/br
 java -cp /tmp/nexus-session-test com.rrrtech.browser.TabSessionTest
 ```
 Real device checklist: opt in, open two normal tabs and a private tab, return to a normal tab, restart the app, and verify only the two normal tabs appear. Turn restore off and restart again to verify a single new Home tab.
+
+## Android layout and tools preview
+This iteration uses the provided screenshots as a layout reference, with Nexus branding: a light home theme, rounded search pill, normal/incognito tab switcher with list and grid modes, bottom toolbar, menu sheet and settings. Quick links and recents remain local; recents can be hidden. More Tools includes image blocking, per-app traffic since reboot, app-view screenshots, explicit clipboard paste, offline MHTML export, full screen, find, and a QR scanner on devices with Google Play services. QR results are previewed and do not open automatically. Notes stay on the device. AI Markaz and translation open external sites only on an explicit tap; Nexus sends no current page data to those services.
+
+Screenshots and MHTML copies go to Downloads/Nexus. They are disabled in incognito tools. The Downloads shortcut opens Android's download manager for ordinary HTTPS file downloads. VPN settings opens Android's settings with an explanation; Nexus does not provide a tunnel or cloud compression proxy. This preview does not include an ad-filter list, account sync, in-app AI note generation or automatic web-page translation, nor protected media downloads.
+
+Device checklist: light/night themes, engine selector, shortcuts, recents toggle, normal/incognito separation, tab grid/list, default-browser prompt, downloads, offline export, clipboard/manual paste, QR confirm-then-open, and system Back from full screen.
