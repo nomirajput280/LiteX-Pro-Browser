@@ -36,7 +36,8 @@ public class Browser extends Activity {
     private static final String TRANSFERS = "nexus_regular_download_ids";
     private static final String PAGE_TEXT_SIZE = "page_text_size";
     private static final String READING_LIST = "reading_list";
-    private static final int[] PAGE_TEXT_SIZES = {80, 90, 100, 115, 130, 150};
+    private static final int DEFAULT_PAGE_TEXT_SIZE = 110;
+    private static final int[] PAGE_TEXT_SIZES = {80, 90, 100, 110, 115, 130, 150};
     private final Map<WebView, Float> overviewScale = new HashMap<>();
     private final Set<WebView> desktopTabs = new HashSet<>();
     private final List<WebView> tabs = new ArrayList<>();
@@ -535,12 +536,12 @@ public class Browser extends Activity {
         }
         float factor = Math.max(0.01f, Math.min(100f, baseline / current));
         if(Math.abs(factor - 1f) > 0.015f) active.zoomBy(factor);
-        message("Page fit restored. Use Page text for smaller letters.");
+        message("Page fit restored. Use Page text to adjust the text size.");
     }
     private int pageTextSize(){
-        int saved=getPreferences(0).getInt(PAGE_TEXT_SIZE,100);
+        int saved=getPreferences(0).getInt(PAGE_TEXT_SIZE,DEFAULT_PAGE_TEXT_SIZE);
         for(int size:PAGE_TEXT_SIZES)if(size==saved)return size;
-        return 100;
+        return DEFAULT_PAGE_TEXT_SIZE;
     }
     private void choosePageText(){
         final int saved=pageTextSize();
@@ -548,7 +549,7 @@ public class Browser extends Activity {
         String[] options=new String[PAGE_TEXT_SIZES.length];
         for(int i=0;i<options.length;i++){
             int value=PAGE_TEXT_SIZES[i];
-            options[i]=value==100?"100% (Normal)":value+"%";
+            options[i]=value+"%"+(value==DEFAULT_PAGE_TEXT_SIZE?" (Default)":value==100?" (Original)":"");
             if(value==saved)selection=i;
         }
         new AlertDialog.Builder(this).setTitle("Page text size").setSingleChoiceItems(options,selection,(dialog,index)->{
