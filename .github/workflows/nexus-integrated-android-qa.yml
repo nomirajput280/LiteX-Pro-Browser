@@ -1,0 +1,71 @@
+name: Nexus integrated Android upgrade QA
+on:
+  push:
+    branches: [nexus-android-upgrade-candidate]
+    paths: ['mobile/Android/**', 'mobile/tests/**', '.github/workflows/nexus-integrated-android-qa.yml']
+permissions:
+  contents: read
+concurrency:
+  group: nexus-integrated-upgrade
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Validate media, bookmark and privacy input rules
+        run: |
+          d=mobile/Android/app/src/main/java/com/rrrtech/browser
+          javac -d /tmp/nexus-tests "$d/MediaLinks.java" "$d/BookmarkBackup.java" "$d/TrackerBlocker.java" mobile/tests/{MediaLinks,BookmarkBackup,TrackerBlocker}Test.java
+          for c in MediaLinks BookmarkBackup TrackerBlocker; do java -cp /tmp/nexus-tests com.rrrtech.browser.${c}Test; done
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
+      - run: bash gradlew assembleDebug assembleDebugAndroidTest bundleRelease lintRelease
+        working-directory: mobile/Android
+      - run: sha256sum mobile/Android/app/build/outputs/apk/debug/app-debug.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nexus-integrated-Android-no-public-release
+          path: |
+            mobile/Android/app/build/outputs/apk/debug/app-debug.apk
+            mobile/Android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            SHA256SUMS.txt
+          if-no-files-found: error
+  smoke:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        phase: [core, search, downloads, noor, updates, web-fixtures]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Nexus-integrated-Android-no-public-release
+      - run: sha256sum -c SHA256SUMS.txt
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          PHASE: ${{ matrix.phase }}
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: |
+            adb install mobile/Android/app/build/outputs/apk/debug/app-debug.apk
+            bash mobile/tests/run_integrated_smoke.sh

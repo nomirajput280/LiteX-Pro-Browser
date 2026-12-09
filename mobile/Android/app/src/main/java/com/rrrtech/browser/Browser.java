@@ -34,6 +34,10 @@ import java.util.*;
 
 public class Browser extends Activity {
     private static final String TRANSFERS = "nexus_regular_download_ids";
+    private int downloadSort;
+    private VideoView offlinePlayer;
+    private static final int SAVE_RENAMED_DOWNLOAD=4301;
+    private Uri renameSource;
     private static final String PAGE_TEXT_SIZE = "page_text_size";
     private static final String READING_LIST = "reading_list";
     private static final int DEFAULT_PAGE_TEXT_SIZE = 110;
@@ -59,12 +63,18 @@ public class Browser extends Activity {
     private ProgressBar progress;
     private WebView active;
     private boolean blockImages;
+    private static final String TRACKER_BLOCKING = "tracker_blocking";
+    private volatile boolean blockTrackers;
+    private final Map<WebView,TrackerBlocker.Tab> trackerTabs = new HashMap<>();
     private static final String[] ENGINES = {"Google", "Bing", "DuckDuckGo", "Brave", "Yahoo", "Ecosia", "Yandex", "Nexus"};
     private static final String[] SEARCH = {"https://www.google.com/search?q=", "https://www.bing.com/search?q=", "https://duckduckgo.com/?q=", "https://search.brave.com/search?q=", "https://search.yahoo.com/search?p=", "https://www.ecosia.org/search?q=", "https://yandex.com/search/?text="};
     private static final String[] SITES = {"Google", "YouTube", "AI Markaz", "Noor360 Pro", "Facebook", "Instagram", "TikTok", "X", "Reddit", "Wikipedia", "ChatGPT", "Perplexity", "Amazon"};
     private static final String[] URLS = {"https://www.google.com", "https://www.youtube.com", "https://aimarkaz.xyz", "https://noor360.pro/", "https://www.facebook.com", "https://www.instagram.com", "https://www.tiktok.com", "https://x.com", "https://www.reddit.com", "https://www.wikipedia.org", "https://chatgpt.com", "https://www.perplexity.ai", "https://www.amazon.com"};
     private static final int NEXUS_ENGINE = ENGINES.length-1;
+    private static final String WEB_SEARCH_ENDPOINT="nexus_web_search_endpoint";
     private final java.util.concurrent.ExecutorService searchQueue=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final java.util.concurrent.ExecutorService webSearchQueue=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private java.util.concurrent.Future<?> webSearchTask;
     private java.util.concurrent.Future<?> searchTask;
     private int engineIndex(){int i=getPreferences(0).getInt("engine",NEXUS_ENGINE);return i>=0&&i<ENGINES.length?i:NEXUS_ENGINE;}
     private String engine(){return SEARCH[engineIndex()];}
@@ -73,8 +83,11 @@ public class Browser extends Activity {
     private PlayUpdates playUpdates;
     public void onCreate(Bundle state) {
         super.onCreate(state);
+        String pendingCopy=state==null?null:state.getString("download_copy_source");
+        if(pendingCopy!=null)renameSource=Uri.parse(pendingCopy);
         playUpdates = new PlayUpdates(this, () -> open(false,"https://github.com/nomirajput280/LiteX-Pro-Browser/releases"));
         blockImages = getPreferences(0).getBoolean("lite", false);
+        blockTrackers = getPreferences(0).getBoolean(TRACKER_BLOCKING, false);
         night = getPreferences(0).getBoolean("night", false);
         root = vertical();
         root.setOnApplyWindowInsetsListener((v,i)->{
@@ -264,11 +277,14 @@ public class Browser extends Activity {
                 addSearchResult(body,new NexusSearch.Result(SITES[k],Uri.parse(URLS[k]).getHost(),URLS[k]));
             }
         }
+        LinearLayout webRows=vertical();body.addView(webRows);
         body.addView(label("Wikipedia references · query sent to Wikipedia",14,muted()));
         TextView status=label("Searching…",14,muted());body.addView(status);
         resultPage.setFocusableInTouchMode(true);resultPage.requestFocus();
         panel(resultPage,true);Dialog opened=panel;
         opened.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        if(webSearchTask!=null)webSearchTask.cancel(true);
+        if(!privateSearch)offerWebSearch(webRows,query,opened);
         if(searchTask!=null)searchTask.cancel(true);
         searchTask=searchQueue.submit(()->{
             List<NexusSearch.Result> rows;
@@ -281,6 +297,53 @@ public class Browser extends Activity {
                 status.setVisibility(View.GONE);
                 for(NexusSearch.Result item:results)addSearchResult(body,item);
             });
+        });
+    }
+    private void offerWebSearch(LinearLayout rows,String query,Dialog opened){
+        java.net.URI endpoint=NexusWebSearch.endpoint(getPreferences(0).getString(WEB_SEARCH_ENDPOINT,""));
+        if(endpoint==null)return;
+        String origin=NexusWebSearch.origin(endpoint);
+        TextView button=action("Search web via "+origin,16,()->requestWebSearch(rows,query,opened,endpoint));
+        button.setContentDescription("Search web via "+origin);
+        rows.addView(button,new LinearLayout.LayoutParams(-1,dp(48)));
+        rows.addView(label("Only this button sends this query to "+origin+".",13,muted()));
+    }
+    private void requestWebSearch(LinearLayout rows,String query,Dialog opened,java.net.URI endpoint){
+        if(panel!=opened||!opened.isShowing())return;
+        rows.removeAllViews();
+        rows.addView(label("Web results via "+NexusWebSearch.origin(endpoint),15,muted()));
+        TextView spinner=label("Searching web…",14,muted());rows.addView(spinner);
+        webSearchTask=webSearchQueue.submit(()->{
+            List<NexusSearch.Result> items;
+            try{items=NexusWebSearch.query(endpoint,query);}catch(Exception unavailable){items=null;}
+            List<NexusSearch.Result> result=items;
+            runOnUiThread(()->{
+                if(isFinishing()||isDestroyed()||panel!=opened||!opened.isShowing())return;
+                if(result==null){spinner.setText("Web search unavailable. Verify the endpoint supports SearXNG JSON.");return;}
+                if(result.isEmpty()){spinner.setText("No web matches from this provider.");return;}
+                spinner.setVisibility(View.GONE);
+                for(NexusSearch.Result item:result)addSearchResult(rows,item);
+            });
+        });
+    }
+    private void configureWebSearch(){
+        EditText entry=newEdit("https://search.example.com/search");
+        entry.setSingleLine(true);
+        entry.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        entry.setText(getPreferences(0).getString(WEB_SEARCH_ENDPOINT,""));
+        LinearLayout container=vertical();container.setPadding(dp(20),0,dp(20),0);
+        container.addView(label("Use only a SearXNG server you trust and are allowed to use. The provider can see your submitted queries and IP address. No web queries are sent unless you tap Search web. This provider is not available in private tabs.",14,muted()));
+        container.addView(entry,new LinearLayout.LayoutParams(-1,dp(52)));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Web search provider")
+                .setView(container).setPositiveButton("Save provider",null)
+                .setNeutralButton("Disable",(d,i)->getPreferences(0).edit().remove(WEB_SEARCH_ENDPOINT).apply())
+                .setNegativeButton("Cancel",null).create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            java.net.URI parsed=NexusWebSearch.endpoint(entry.getText().toString().trim());
+            if(parsed==null){entry.setError("Use HTTPS and a path ending in /search. No credentials or query.");return;}
+            getPreferences(0).edit().putString(WEB_SEARCH_ENDPOINT,parsed.toASCIIString()).apply();
+            dialog.dismiss();
         });
     }
     private void addSearchResult(LinearLayout list,NexusSearch.Result item){
@@ -309,9 +372,24 @@ public class Browser extends Activity {
         settings.setTextZoom(pageTextSize());
         w.setInitialScale(0);
         settings.setBlockNetworkImage(blockImages);
+        TrackerBlocker.Tab trackerTab = new TrackerBlocker.Tab();
+        trackerTabs.put(w, trackerTab);
         w.setWebViewClient(new WebViewClient(){
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                if (request.isForMainFrame()) {
+                    // Never replace or block a top-level page.
+                    trackerTab.topHost = "https".equalsIgnoreCase(uri.getScheme()) ? TrackerBlocker.host(uri.getHost()) : "";
+                    return null;
+                }
+                if (!TrackerBlocker.blocks(blockTrackers, trackerTab, uri.getScheme(), uri.getHost(), request.getMethod()))
+                    return null;
+                return new WebResourceResponse("text/plain", "UTF-8", 204, "No Content",
+                        Collections.singletonMap("Cache-Control", "no-store"), new java.io.ByteArrayInputStream(new byte[0]));
+            }
             public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return !https(r.getUrl().toString());}
             public void onPageStarted(WebView v,String url,Bitmap icon){
+                trackerTab.topHost = https(url) ? TrackerBlocker.host(Uri.parse(url).getHost()) : "";
                 overviewScale.remove(v);
                 if(v==active&&!homeTabs.contains(v))address.setText(url);
             }
@@ -373,6 +451,9 @@ public class Browser extends Activity {
         saveSession();
     }
     private void close(WebView w){
+        trackerTabs.remove(w);
+        String previousGroup=tabGroups.remove(w);
+        if(previousGroup!=null&&!tabGroups.containsValue(previousGroup))groupColors.remove(previousGroup);
         desktopTabs.remove(w);
         overviewScale.remove(w);
         pendingTabs.remove(w);
@@ -443,6 +524,71 @@ public class Browser extends Activity {
         else if(wasActive)show(tabs.get(tabs.size()-1));
         else {count.setText((profiles.containsKey(active)?"P ":"")+tabs.size());updateNavigation();saveSession();}
     }
+    // Groups are session-local and never retain incognito tabs.
+    private final Map<WebView,String> tabGroups=new HashMap<>();
+    private final Map<String,Integer> groupColors=new LinkedHashMap<>();
+    private static final String[] GROUP_COLORS={"Teal","Amber","Blue","Violet"};
+    private static final int[] GROUP_RGB={0xff008577,0xff9a5500,0xff315fc4,0xff793cc0};
+    private static final int[] GROUP_NIGHT_RGB={0xff80decf,0xffffc37b,0xffa8c8ff,0xffd9b8ff};
+    private void editTabGroup(WebView tab){
+        if(!tabs.contains(tab)||profiles.containsKey(tab))return;
+        List<String> names=new ArrayList<>(groupColors.keySet());
+        List<String> rows=new ArrayList<>(names);
+        final int newIndex=rows.size();
+        rows.add("New group");
+        final int removeIndex=rows.size();
+        if(tabGroups.containsKey(tab))rows.add("Remove from group");
+        new AlertDialog.Builder(this).setTitle("Tab group")
+            .setItems(rows.toArray(new String[0]),(d,i)->{
+                if(i==newIndex){createTabGroup(tab);return;}
+                if(i==removeIndex) assignTabGroup(tab,null,0);
+                else assignTabGroup(tab,names.get(i),groupColors.getOrDefault(names.get(i),0));
+            }).setNegativeButton("Cancel",null).show();
+    }
+    private void createTabGroup(WebView tab){
+        EditText name=newEdit("Group name");
+        name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(24)});
+        new AlertDialog.Builder(this).setTitle("Name the group").setView(name)
+            .setNegativeButton("Cancel",null).setPositiveButton("Choose color",(d,i)->{
+                String group=name.getText().toString().trim();
+                if(group.isEmpty()){message("Enter a group name first.");return;}
+                if(groupColors.containsKey(group)){assignTabGroup(tab,group,groupColors.get(group));return;}
+                new AlertDialog.Builder(this).setTitle("Group color").setItems(GROUP_COLORS,(p,color)->assignTabGroup(tab,group,color))
+                    .setNegativeButton("Cancel",null).show();
+            }).show();
+    }
+    private void assignTabGroup(WebView tab,String group,int color){
+        if(!tabs.contains(tab)||profiles.containsKey(tab))return;
+        String old=tabGroups.remove(tab);
+        if(group!=null){tabGroups.put(tab,group);groupColors.putIfAbsent(group,color);}
+        if(old!=null&&!tabGroups.containsValue(old))groupColors.remove(old);
+        tabPanel(false);
+    }
+    private void groupsPanel(){
+        List<String> groups=new ArrayList<>(groupColors.keySet());
+        if(groups.isEmpty()){message("Hold a normal tab title to start a group.");return;}
+        new AlertDialog.Builder(this).setTitle("Tab groups").setItems(groups.toArray(new String[0]),(d,i)->{
+            String group=groups.get(i);
+            List<WebView> members=new ArrayList<>();
+            for(WebView tab:tabs)if(group.equals(tabGroups.get(tab)))members.add(tab);
+            String[] names=new String[members.size()];for(int j=0;j<names.length;j++)names[j]=tabTitle(members.get(j));
+            new AlertDialog.Builder(this).setTitle(group).setItems(names,(dialog,j)->{
+                WebView tab=members.get(j);if(tabs.contains(tab)){dismissPanel();show(tab);}
+            }).setNegativeButton("Close",null).show();
+        }).setNegativeButton("Close",null).show();
+    }
+    private void groupLabel(TextView view,WebView tab,boolean privateView){
+        if(privateView)return;
+        view.setOnLongClickListener(v->{editTabGroup(tab);return true;});
+        String group=tabGroups.get(tab);
+        if(group!=null){
+            view.setText(group+" · "+tabTitle(tab));
+            int color=groupColors.getOrDefault(group,0);
+            android.text.SpannableString label=new android.text.SpannableString(view.getText());
+            label.setSpan(new android.text.style.ForegroundColorSpan(night?GROUP_NIGHT_RGB[color]:GROUP_RGB[color]),0,group.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            view.setText(label);
+        }
+    }
     private void chooseTab(){tabPanel(profiles.containsKey(active));}
     private void tabPanel(boolean privateView){
         LinearLayout content=vertical();content.setBackgroundColor(paper());content.setPadding(dp(16),dp(8),dp(16),dp(10));
@@ -451,6 +597,11 @@ public class Browser extends Activity {
             TextView tab=action(mode?"Incognito":"Normal",18,()->tabPanel(mode));
             if(mode==privateView){tab.setTextColor(accent());tab.setTypeface(null,Typeface.BOLD);}
             toggle.addView(tab,new LinearLayout.LayoutParams(0,dp(54),1));
+        }
+        if(!privateView){
+            TextView groupControl=action("Tab groups",15,this::groupsPanel);
+            groupControl.setContentDescription("Tab groups");content.addView(groupControl,new LinearLayout.LayoutParams(-1,dp(46)));
+            if(groupColors.isEmpty())content.addView(label("Hold a tab title to group it. Groups stay in this session.",12,muted()));
         }
         ScrollView scroll=new ScrollView(this);content.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout rows=vertical();scroll.addView(rows);
@@ -463,6 +614,7 @@ public class Browser extends Activity {
                     LinearLayout card=vertical();card.setBackground(shape(tint(),14));
                     LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,dp(124),1);size.setMargins(dp(4),dp(4),dp(4),dp(4));grid.addView(card,size);
                     TextView name=action(tabTitle(tab),15,()->{dismissPanel();show(tab);});name.setMaxLines(2);name.setEllipsize(TextUtils.TruncateAt.END);
+                    groupLabel(name,tab,privateView);
                     card.addView(name,new LinearLayout.LayoutParams(-1,0,1));
                     TextView x=action("×",20,()->{redrawAfterClose(tab);tabPanel(privateView);});x.setContentDescription("Close "+tabTitle(tab));card.addView(x,new LinearLayout.LayoutParams(-1,dp(48)));
                 }
@@ -472,6 +624,7 @@ public class Browser extends Activity {
             LinearLayout row=new LinearLayout(this);row.setBackground(shape(tint(),14));
             LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(-1,dp(57));size.bottomMargin=dp(7);rows.addView(row,size);
             TextView name=action(tabTitle(w),15,()->{dismissPanel();show(w);});name.setGravity(Gravity.CENTER_VERTICAL);name.setSingleLine(true);name.setEllipsize(TextUtils.TruncateAt.END);
+            groupLabel(name,w,privateView);
             name.setPadding(dp(13),0,0,0);row.addView(name,new LinearLayout.LayoutParams(0,-1,1));
             TextView x=action("×",24,()->{redrawAfterClose(w);tabPanel(privateView);});x.setContentDescription("Close "+tabTitle(w));row.addView(x,new LinearLayout.LayoutParams(dp(51),-1));
         }
@@ -500,9 +653,70 @@ public class Browser extends Activity {
         List<String> list=entries(key);list.remove(url);list.add(0,url);
         getPreferences(0).edit().putString(key,new JSONArray(list.subList(0,Math.min(300,list.size()))).toString()).apply();
     }
+    private static final int EXPORT_BOOKMARKS = 4110, IMPORT_BOOKMARKS = 4111;
+    private final java.util.concurrent.ExecutorService bookmarkIo=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private boolean bookmarkJob;
+    private void bookmarkBackupPanel(){
+        if(profiles.containsKey(active)){message("Bookmark backup is available in a regular tab.");return;}
+        new AlertDialog.Builder(this).setTitle("Bookmark backup")
+            .setMessage("Export regular saved bookmark URLs only. Links may contain private details, so keep your file somewhere trusted. Import adds missing links without replacing existing bookmarks.")
+            .setNegativeButton("Close",null)
+            .setNeutralButton("Import backup",(d,i)->pickBookmarkFile(false))
+            .setPositiveButton("Export backup",(d,i)->pickBookmarkFile(true)).show();
+    }
+    private void pickBookmarkFile(boolean export){
+        if(bookmarkJob){message("A bookmark backup operation is already running.");return;}
+        Intent intent=new Intent(export?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE).setType(export?"text/plain":"*/*");
+        if(export)intent.putExtra(Intent.EXTRA_TITLE,"Nexus-Bookmarks.txt");
+        try{startActivityForResult(intent,export?EXPORT_BOOKMARKS:IMPORT_BOOKMARKS);}
+        catch(ActivityNotFoundException e){message("Android document picker is unavailable.");}
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request==SAVE_RENAMED_DOWNLOAD){finishRenamedCopy(result,data);return;}
+        if(request!=EXPORT_BOOKMARKS&&request!=IMPORT_BOOKMARKS)return;
+        if(result!=RESULT_OK||data==null||bookmarkJob)return;
+        Uri file=data.getData();
+        if(file==null||!"content".equals(file.getScheme()))return;
+        bookmarkJob=true;
+        byte[] export=request==EXPORT_BOOKMARKS?BookmarkBackup.encode(entries("bookmarks")):null;
+        bookmarkIo.execute(()->{
+            List<String> imported=null;
+            boolean ok=false;
+            try{
+                if(export!=null){
+                    try(OutputStream output=getContentResolver().openOutputStream(file,"wt")){
+                        if(output==null)throw new IOException("No destination");
+                        output.write(export);
+                    }
+                }else{
+                    try(InputStream input=getContentResolver().openInputStream(file)){
+                        imported=BookmarkBackup.decode(input);
+                    }
+                }
+                ok=true;
+            }catch(IOException|RuntimeException ignored){}
+            final boolean success=ok;
+            final List<String> decoded=imported;
+            runOnUiThread(()->{
+                bookmarkJob=false;
+                if(isFinishing()||isDestroyed())return;
+                if(!success){message("Could not "+(export==null?"read this Nexus backup. Bookmarks were unchanged.":"save the bookmark backup."));return;}
+                if(export!=null){message("Bookmark backup saved.");return;}
+                List<String> existing=entries("bookmarks");
+                List<String> merged=BookmarkBackup.merge(existing,decoded);
+                int added=merged.size()-existing.size();
+                if(added>0)getPreferences(0).edit().putString("bookmarks",new JSONArray(merged).toString()).apply();
+                message(added==0?"No bookmarks added. Existing bookmarks were kept.":added+" bookmark(s) added. Existing bookmarks were kept.");
+            });
+        });
+    }
     private void library(String key){
         List<String> list=entries(key);
-        new AlertDialog.Builder(this).setTitle(key.equals("history")?"History":"Bookmarks").setItems(list.toArray(new String[0]),(d,i)->navigate(list.get(i))).setNegativeButton("Close",null).show();
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(key.equals("history")?"History":"Bookmarks").setItems(list.toArray(new String[0]),(d,i)->navigate(list.get(i))).setNegativeButton("Close",null);
+        if(key.equals("bookmarks")&&!profiles.containsKey(active))dialog.setNeutralButton("Backup / restore",(d,i)->bookmarkBackupPanel());
+        dialog.show();
     }
     private boolean webPage(){return active!=null&&!homeTabs.contains(active)&&https(active.getUrl());}
     private void dismissPanel(){if(panel!=null){panel.dismiss();panel=null;}}
@@ -534,14 +748,14 @@ public class Browser extends Activity {
         tile(first,"◐","Themes",ACCENTS[3],this::themes);
         tile(first,"⊞","More tools",ACCENTS[4],this::toolsPanel);
         LinearLayout next=new LinearLayout(this);card.addView(next);
-        tile(next,"★","Add bookmark",ACCENTS[0],()->{dismissPanel();if(webPage()){remember("bookmarks",active.getUrl());message("Bookmark saved");}else message("Open a page first.");});
+        tile(next,"★","Add bookmark",ACCENTS[0],()->{dismissPanel();if(profiles.containsKey(active)){message("Switch to a regular tab before saving bookmarks.");return;}if(webPage()){remember("bookmarks",active.getUrl());message("Bookmark saved");}else message("Open a page first.");});
         tile(next,"☾",night?"Light":"Night",ACCENTS[1],()->{dismissPanel();setNight(!night);});
         tile(next,"↻","Refresh",ACCENTS[2],()->{dismissPanel();if(webPage())active.reload();});
         tile(next,"□","Incognito",ACCENTS[3],()->{dismissPanel();open(true,null);});
         tile(next,"↗","Share",ACCENTS[4],()->{dismissPanel();sharePage();});
         LinearLayout footer=new LinearLayout(this);card.addView(footer);
-        for(String key:new String[]{"Settings","New tab","Close tab"}){
-            TextView b=action(key,14,()->{if(key.equals("Settings"))settingsPanel();else {dismissPanel();if(key.equals("New tab"))open(false,null);else if(active!=null)redrawAfterClose(active);}});
+        for(String key:new String[]{"Privacy shield","Settings","New tab","Close tab"}){
+            TextView b=action(key,14,()->{if(key.equals("Settings"))settingsPanel();else if(key.equals("Privacy shield")){dismissPanel();privacyShield();}else {dismissPanel();if(key.equals("New tab"))open(false,null);else if(active!=null)redrawAfterClose(active);}});
             footer.addView(b,new LinearLayout.LayoutParams(0,dp(51),1));
         }
     }
@@ -684,18 +898,31 @@ public class Browser extends Activity {
           })
           .addOnFailureListener(this,error->message("QR scanner unavailable. Check Google Play services and try again."));
     }
+    private void privacyCheck(){
+        boolean activePage=active!=null;
+        String isolated=activePage&&profiles.containsKey(active)?"Incognito tab uses a temporary WebView profile.":"Normal tab may keep browsing data on this device.";
+        new AlertDialog.Builder(this).setTitle("Nexus privacy check")
+            .setMessage("Nexus uses HTTPS for web pages and blocks mixed HTTP content. Android WebView Safe Browsing is requested.\n\n"
+                +isolated+"\n\nThis screen does not scan sites, passwords or permissions. Android app settings show device permissions.")
+            .setNeutralButton("App permissions",(d,i)->systemSettings(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))))
+            .setNegativeButton("Close",null).setPositiveButton("Clear saved history",(d,i)->clearHistory()).show();
+    }
     private void settingsPanel(){
         LinearLayout content=vertical();content.setBackgroundColor(paper());content.setPadding(dp(16),dp(8),dp(16),dp(10));
         content.addView(action("‹     Settings",21,this::dismissPanel));ScrollView sc=new ScrollView(this);content.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout rows=vertical();sc.addView(rows);
         setting(rows,"Check for updates",()->{dismissPanel();playUpdates.check(true);});
+        if(!profiles.containsKey(active))setting(rows,"Bookmark backup / restore",()->{dismissPanel();bookmarkBackupPanel();});
+        setting(rows,"Privacy check",()->{dismissPanel();privacyCheck();});
         setting(rows,"Set as default browser",this::defaultBrowser);
         setting(rows,"VPN settings",this::vpnSettings);
+        setting(rows,blockTrackers?"Privacy shield · On":"Privacy shield · Off",()->{dismissPanel();privacyShield();});
         setting(rows,blockImages?"Speed mode · On":"Speed mode · Off",()->{toggleImages();settingsPanel();});
         setting(rows,getPreferences(0).getBoolean(RESTORE,false)?"Restore tabs · On":"Restore tabs · Off",()->{dismissPanel();toggleSessionRestore();});
         setting(rows,"Downloads",this::downloads);
         setting(rows,"Notification settings",()->systemSettings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
         setting(rows,"Search settings · "+ENGINES[engineIndex()],()->{dismissPanel();chooseEngine();});
+        setting(rows,"Web search provider",()->{dismissPanel();configureWebSearch();});
         setting(rows,"Themes",this::themes);
         setting(rows,"Page text size · "+pageTextSize()+"%",()->{dismissPanel();choosePageText();});
         setting(rows,"Read later",()->{dismissPanel();readingList();});
@@ -716,6 +943,30 @@ public class Browser extends Activity {
         systemSettings(manager.createRequestRoleIntent(RoleManager.ROLE_BROWSER));
     }
     private void systemSettings(Intent intent){try{startActivity(intent);}catch(ActivityNotFoundException e){message("This setting is unavailable on your device.");}}
+    private void privacyShield(){
+        WebView origin = webPage() ? active : null;
+        TrackerBlocker.Tab tab = origin == null ? null : trackerTabs.get(origin);
+        String host = tab == null ? "" : TrackerBlocker.host(Uri.parse(origin.getUrl()).getHost());
+        boolean paused = tab != null && tab.paused(host);
+        String state = !blockTrackers ? "Off" : paused ? "Paused on this site in this tab" : "On";
+        AlertDialog.Builder shield = new AlertDialog.Builder(this).setTitle("Privacy shield · " + state)
+            .setMessage("Blocks some third-party tracker requests in Nexus pages using a small offline list. "
+                + "It does not block every tracker, cover other apps or act as a VPN."
+                + (blockTrackers && !host.isEmpty() ? "\n\nIf " + host
+                    + " stops working, pause the shield for this site in this tab. This exception ends when the tab closes." : ""))
+            .setNegativeButton("Close", null)
+            .setPositiveButton(blockTrackers ? "Turn off" : "Turn on", (d,i)->{
+                blockTrackers = !blockTrackers;
+                getPreferences(0).edit().putBoolean(TRACKER_BLOCKING,blockTrackers).apply();
+                if (origin != null && origin == active && webPage()) origin.reload();
+            });
+        if (blockTrackers && !host.isEmpty()) shield.setNeutralButton(paused ? "Resume here" : "Pause here", (d,i)->{
+            if (origin != active || !webPage() || !host.equals(TrackerBlocker.host(Uri.parse(origin.getUrl()).getHost()))) return;
+            if (paused) tab.resume(host); else tab.pause(host);
+            origin.reload();
+        });
+        shield.show();
+    }
     private void vpnSettings(){
         new AlertDialog.Builder(this).setTitle("Android VPN settings")
             .setMessage("Nexus does not operate a VPN or route your traffic. You can manage a VPN you already use in Android Settings.")
@@ -846,20 +1097,39 @@ public class Browser extends Activity {
         return ids;
     }
     private static final class Transfer {
-        final long id, current, total;final int status;final String title;
-        Transfer(long id,int status,long current,long total,String title){
-            this.id=id;this.status=status;this.current=current;this.total=total;this.title=title;
+        final long id, current, total;final int status,reason;final String title,source,mime;
+        Transfer(long id,int status,int reason,long current,long total,String title,String source,String mime){
+            this.id=id;this.status=status;this.reason=reason;this.current=current;this.total=total;
+            this.title=title;this.source=source;this.mime=mime;
         }
         String detail(){
             switch(status){
                 case DownloadManager.STATUS_SUCCESSFUL:return "Complete · "+TransferProgress.bytes(total>=0?total:current);
-                case DownloadManager.STATUS_FAILED:return "Failed";
-                case DownloadManager.STATUS_PAUSED:return "Waiting for Android to resume · "+TransferProgress.bytes(current);
+                case DownloadManager.STATUS_FAILED:return failure();
+                case DownloadManager.STATUS_PAUSED:
+                    String progress=" · "+TransferProgress.bytes(current)+" downloaded";
+                    switch(reason){
+                        case DownloadManager.PAUSED_WAITING_FOR_NETWORK:return "Waiting for a connection"+progress;
+                        case DownloadManager.PAUSED_QUEUED_FOR_WIFI:return "Waiting for Wi-Fi"+progress;
+                        case DownloadManager.PAUSED_WAITING_TO_RETRY:return "Android will retry when possible"+progress;
+                        default:return "Android paused the download"+progress;
+                    }
                 case DownloadManager.STATUS_PENDING:return "Queued";
                 case DownloadManager.STATUS_RUNNING:
                     int p=TransferProgress.percent(current,total);
                     return p<0?TransferProgress.bytes(current)+" downloaded":p+"% · "+TransferProgress.bytes(current)+" / "+TransferProgress.bytes(total);
                 default:return "Status unavailable";
+            }
+        }
+        private String failure(){
+            switch(reason){
+                case DownloadManager.ERROR_CANNOT_RESUME:return "Could not resume. Start a fresh copy.";
+                case DownloadManager.ERROR_INSUFFICIENT_SPACE:return "Not enough storage. Free space before retrying.";
+                case DownloadManager.ERROR_FILE_ALREADY_EXISTS:return "A file with this name already exists.";
+                case DownloadManager.ERROR_FILE_ERROR:case DownloadManager.ERROR_DEVICE_NOT_FOUND:return "Download storage unavailable.";
+                case DownloadManager.ERROR_HTTP_DATA_ERROR:return "The connection ended before the file finished.";
+                case DownloadManager.ERROR_TOO_MANY_REDIRECTS:return "The link redirected too many times.";
+                default:return reason>=400&&reason<=599?"Server error ("+reason+")":"Download failed.";
             }
         }
     }
@@ -895,6 +1165,9 @@ public class Browser extends Activity {
             .setPositiveButton("Save",(d,i)->enqueueDownload(link,name,mime,privateTransfer,false)).show();
     }
     private void enqueueDownload(String link,String name,String mime,boolean privateTransfer,boolean unmeteredOnly){
+        enqueueDownload(link,name,mime,privateTransfer,unmeteredOnly,-1);
+    }
+    private void enqueueDownload(String link,String name,String mime,boolean privateTransfer,boolean unmeteredOnly,long replaced){
         try{
             DownloadManager manager=getSystemService(DownloadManager.class);
             if(manager==null){message("Downloads are unavailable on this device.");return;}
@@ -905,9 +1178,68 @@ public class Browser extends Activity {
             req.setAllowedOverMetered(!unmeteredOnly);
             req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             long id=manager.enqueue(req);
-            if(!privateTransfer)rememberTransfer(id);
+            if(!privateTransfer){
+                if(replaced>=0){List<Long> ids=transferIds();ids.remove(replaced);
+                    getPreferences(0).edit().putString(TRANSFERS,new JSONArray(ids).toString()).apply();}
+                rememberTransfer(id);
+            }
+            if(replaced>=0)downloads();
             message(privateTransfer?"Download queued. The file persists in Android Downloads.":"Download queued in Nexus Download Center.");
         }catch(RuntimeException e){message("Download could not be started.");}
+    }
+    private void enterMediaLinks(boolean chooseVersion){
+        boolean privateTransfer=profiles.containsKey(active);
+        EditText field=newEdit(chooseVersion?"720p MP4 | https://example.com/video.mp4":"One https:// file link per line");
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        field.setMinLines(3);
+        if(privateTransfer)field.setImeOptions(field.getImeOptions()|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(24576)});
+        AlertDialog input=new AlertDialog.Builder(this).setTitle(chooseVersion?"Choose source quality":"Batch download")
+            .setMessage(chooseVersion?"Paste up to 10 versions the source offers, one per line: label | HTTPS link. Nexus does not convert or extract streams.":"Paste up to 10 direct HTTPS links, one per line. Review them before saving.")
+            .setView(field).setNegativeButton("Cancel",null).setPositiveButton("Review",null).create();
+        input.setOnShowListener(d->input.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+            List<MediaLinks.Item> items;
+            try {items=MediaLinks.parse(field.getText().toString(),chooseVersion);}
+            catch(IllegalArgumentException invalid){field.setError(invalid.getMessage());return;}
+            input.dismiss();
+            if(chooseVersion){
+                String[] choices=new String[items.size()];
+                for(int i=0;i<items.size();i++)choices[i]=items.get(i).label+" · "+Uri.parse(items.get(i).url).getHost();
+                new AlertDialog.Builder(this).setTitle("Available source versions").setItems(choices,(dlg,i)->
+                    confirmDownload(items.get(i).url,null,null,privateTransfer)).setNegativeButton("Cancel",null).show();
+            }else{
+                StringBuilder review=new StringBuilder();
+                ArrayList<String> names=new ArrayList<>();
+                Set<String> used=new HashSet<>();
+                for(MediaLinks.Item item:items){
+                    String name=downloadFileName(item.url,null,null),original=name;int count=2;
+                    while(!used.add(name.toLowerCase(Locale.ROOT))){
+                        int dot=original.lastIndexOf('.');
+                        name=dot>0?original.substring(0,dot)+" ("+(count++)+")"+original.substring(dot):original+" ("+(count++)+")";
+                    }
+                    names.add(name);review.append(name).append(" · ").append(Uri.parse(item.url).getHost()).append('\n');
+                }
+                review.append("\nFiles remain in Android Downloads.");
+                new AlertDialog.Builder(this).setTitle("Save "+items.size()+" downloads?")
+                    .setMessage(review.toString()).setNegativeButton("Cancel",null)
+                    .setNeutralButton("Unmetered only",(dlg,i)->enqueueBatch(items,names,privateTransfer,true))
+                    .setPositiveButton("Save",(dlg,i)->enqueueBatch(items,names,privateTransfer,false)).show();
+            }
+        }));
+        input.show();
+    }
+    private void enqueueBatch(List<MediaLinks.Item> items,List<String> names,boolean privateTransfer,boolean unmeteredOnly){
+        for(int i=0;i<items.size();i++)enqueueDownload(items.get(i).url,names.get(i),null,privateTransfer,unmeteredOnly);
+        downloads();
+    }
+    private void mediaDownloadTools(){
+        new AlertDialog.Builder(this).setTitle("Download tools")
+            .setItems(new String[]{"Batch download","Choose source quality","Sort downloads"},(d,i)->{
+                if(i<2)enterMediaLinks(i==1);
+                else new AlertDialog.Builder(this).setTitle("Sort downloads").setSingleChoiceItems(
+                    new String[]{"Newest first","Name","Size"},downloadSort,(dlg,k)->{downloadSort=k;dlg.dismiss();downloads();})
+                    .setNegativeButton("Cancel",null).show();
+            }).setNegativeButton("Close",null).show();
     }
     private void downloads(){
         LinearLayout parent=vertical();parent.setBackgroundColor(paper());parent.setPadding(dp(15),dp(10),dp(15),dp(10));
@@ -919,7 +1251,8 @@ public class Browser extends Activity {
         actions.addView(refresh,new LinearLayout.LayoutParams(0,dp(48),1));
         actions.addView(all,new LinearLayout.LayoutParams(0,dp(48),1));
         actions.addView(link,new LinearLayout.LayoutParams(0,dp(48),1));
-        TextView hint=label("Regular Nexus downloads appear here. Files may also appear in Android Downloads.",13,muted());
+        parent.addView(action("Download tools",14,this::mediaDownloadTools),new LinearLayout.LayoutParams(-1,dp(42)));
+        TextView hint=label("Android continues queued transfers in the background and retries when possible. Some servers do not allow resuming. Files remain in Android Downloads.",13,muted());
         hint.setPadding(dp(8),dp(8),dp(8),dp(12));parent.addView(hint);
         ScrollView scroll=new ScrollView(this);parent.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout rows=vertical();scroll.addView(rows);
@@ -939,8 +1272,11 @@ public class Browser extends Activity {
                         if(!ids.contains(id))continue;
                         String name=c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE));
                         results.put(id,new Transfer(id,c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)),
+                            c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON)),
                             c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)),
-                            c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)),name==null||name.isEmpty()?"Download":name));
+                            c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)),name==null||name.isEmpty()?"Download":name,
+                            c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_URI)),
+                            c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_MEDIA_TYPE))));
                     }
                 }catch(RuntimeException ignored){available=false;}
             }
@@ -950,8 +1286,11 @@ public class Browser extends Activity {
                 rows.removeAllViews();
                 if(!read){rows.addView(label("Download Center unavailable. Try Android Downloads.",14,muted()));return;}
                 if(results.isEmpty()){rows.addView(label("No recent Nexus downloads. Older files may be in Android Downloads.",14,muted()));return;}
-                for(long id:ids){
-                    Transfer t=results.get(id);if(t==null)continue;
+                ArrayList<Transfer> ordered=new ArrayList<>();
+                for(long id:ids){Transfer t=results.get(id);if(t!=null)ordered.add(t);}
+                if(downloadSort==1)ordered.sort(Comparator.comparing(t->t.title,String.CASE_INSENSITIVE_ORDER));
+                if(downloadSort==2)ordered.sort(Comparator.comparingLong((Transfer t)->t.total).reversed());
+                for(Transfer t:ordered){
                     LinearLayout row=vertical();row.setPadding(dp(10),dp(7),dp(10),dp(3));row.setBackground(shape(tint(),14));
                     LinearLayout.LayoutParams space=new LinearLayout.LayoutParams(-1,-2);space.bottomMargin=dp(8);rows.addView(row,space);
                     TextView title=label(t.title,16,ink());title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);row.addView(title);
@@ -961,12 +1300,103 @@ public class Browser extends Activity {
                         ProgressBar progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setProgress(percent);
                         row.addView(progress,new LinearLayout.LayoutParams(-1,dp(5)));
                     }
-                    if(t.status==DownloadManager.STATUS_SUCCESSFUL)row.addView(action("Open file",13,()->openTransfer(dm,t.id)));
+                    if(t.status==DownloadManager.STATUS_SUCCESSFUL){
+                        row.addView(action("Open file",13,()->openTransfer(dm,t.id)));
+                        row.addView(action("File options",13,()->downloadFileOptions(dm,t)));
+                    }
+                    if(!profiles.containsKey(active)&&t.status==DownloadManager.STATUS_FAILED&&t.source!=null&&downloadLink(t.source))
+                        row.addView(action("Retry from start",13,()->retryTransfer(t)));
                     if(t.status==DownloadManager.STATUS_PENDING||t.status==DownloadManager.STATUS_RUNNING||t.status==DownloadManager.STATUS_PAUSED)
                         row.addView(action("Cancel download",13,()->cancelTransfer(dm,t)));
                 }
             });
         },"nexus-downloads").start();
+    }
+    private void retryTransfer(Transfer t){
+        // Recover only the source held by Android for this tracked regular transfer.
+        // No source URI or credentials are copied into Nexus preferences.
+        if(!downloadLink(t.source))return;
+        String safe=downloadFileName(t.source,"attachment; filename=\""+t.title.replace("\"","")+"\"",t.mime);
+        int dot=safe.lastIndexOf('.');
+        String ext=dot>0&&safe.length()-dot<=16?safe.substring(dot):"";
+        String stem=ext.isEmpty()?safe:safe.substring(0,dot);
+        String suffix="-retry-"+Long.toString(System.currentTimeMillis(),36);
+        // Use a new destination so a previously saved file is never overwritten.
+        String name=stem.substring(0,Math.min(stem.length(),100-ext.length()-suffix.length())).trim()+suffix+ext;
+        new AlertDialog.Builder(this).setTitle("Start a fresh copy?")
+            .setMessage(Uri.parse(t.source).getHost()+"\nThis starts at zero and saves as "+name+".")
+            .setNegativeButton("Cancel",null)
+            .setNeutralButton("Unmetered only",(d,i)->enqueueDownload(t.source,name,t.mime,false,true,t.id))
+            .setPositiveButton("Start",(d,i)->enqueueDownload(t.source,name,t.mime,false,false,t.id)).show();
+    }
+    private void downloadFileOptions(DownloadManager dm,Transfer t){
+        try {
+            Uri uri=dm.getUriForDownloadedFile(t.id);
+            String mime=dm.getMimeTypeForDownloadedFile(t.id);
+            if(uri==null||!"content".equals(uri.getScheme())){message("File is unavailable.");return;}
+            boolean media=mime!=null&&(mime.startsWith("video/")||mime.startsWith("audio/"));
+            String[] actions=media?new String[]{"Play offline","Share file","Save renamed copy"}:new String[]{"Share file","Save renamed copy"};
+            new AlertDialog.Builder(this).setTitle(t.title).setItems(actions,(d,i)->{
+                if(media&&i==0)playDownloadedMedia(uri,t.title);
+                else if(i==actions.length-1)saveRenamedCopy(uri,t.title,mime);
+                else {
+                    Intent share=new Intent(Intent.ACTION_SEND).setType(mime==null?"application/octet-stream":mime);
+                    share.putExtra(Intent.EXTRA_STREAM,uri);
+                    share.setClipData(ClipData.newUri(getContentResolver(),"Nexus download",uri));
+                    share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    try{startActivity(Intent.createChooser(share,"Share downloaded file"));}
+                    catch(RuntimeException notAvailable){message("Could not share this file.");}
+                }
+            }).setNegativeButton("Close",null).show();
+        }catch(RuntimeException e){message("File is unavailable.");}
+    }
+    private void saveRenamedCopy(Uri uri,String title,String mime){
+        if(renameSource!=null){message("Finish the current file picker first.");return;}
+        String type=mime!=null&&mime.matches("[a-zA-Z0-9.+_-]+/[a-zA-Z0-9.+_-]+")?mime:"application/octet-stream";
+        Intent picker=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type);
+        picker.putExtra(Intent.EXTRA_TITLE,title);
+        renameSource=uri;
+        try{startActivityForResult(picker,SAVE_RENAMED_DOWNLOAD);}
+        catch(RuntimeException e){renameSource=null;message("A save location could not be opened.");}
+    }
+    @Override protected void onSaveInstanceState(Bundle saved){
+        super.onSaveInstanceState(saved);
+        if(renameSource!=null)saved.putString("download_copy_source",renameSource.toString());
+    }
+    private void finishRenamedCopy(int result,Intent data){
+        Uri source=renameSource;renameSource=null;
+        Uri target=data==null?null:data.getData();
+        if(result!=RESULT_OK||source==null||target==null)return;
+        if(!"content".equals(source.getScheme())||!"content".equals(target.getScheme())||source.equals(target)){
+            message("Pick a new file location.");return;
+        }
+        android.content.ContentResolver resolver=getApplicationContext().getContentResolver();
+        message("Saving a copy. The original stays unchanged.");
+        new Thread(()->{
+            boolean copied=false;
+            try(InputStream in=resolver.openInputStream(source);OutputStream out=resolver.openOutputStream(target,"w")){
+                if(in==null||out==null)throw new IOException("File unavailable");
+                byte[] buf=new byte[65536];int length;
+                while((length=in.read(buf))!=-1)out.write(buf,0,length);
+                out.flush();copied=true;
+            }catch(IOException|RuntimeException e){copied=false;}
+            final boolean done=copied;
+            runOnUiThread(()->{if(!isDestroyed())message(done?"Renamed copy saved.":"Copy failed. Check the destination for a partial copy; the original is unchanged.");});
+        },"nexus-download-copy").start();
+    }
+    private void playDownloadedMedia(Uri uri,String title){
+        LinearLayout body=vertical();body.setBackgroundColor(paper());body.setPadding(dp(12),dp(8),dp(12),dp(12));
+        body.addView(action("‹     "+title,16,this::downloads));
+        TextView state=label("Preparing local file…",14,muted());body.addView(state);
+        VideoView video=new VideoView(this);
+        body.addView(video,new LinearLayout.LayoutParams(-1,0,1));
+        MediaController controller=new MediaController(this);controller.setAnchorView(video);video.setMediaController(controller);
+        body.addView(action("Show playback controls",14,()->controller.show()));
+        panel(body,true);Dialog playing=panel;offlinePlayer=video;
+        playing.setOnDismissListener(d->{video.stopPlayback();if(offlinePlayer==video)offlinePlayer=null;});
+        video.setOnPreparedListener(player->{state.setText("Playing a saved local file");video.start();controller.show();});
+        video.setOnErrorListener((player,what,extra)->{state.setText("This file format cannot play here. Try Open file in Downloads.");return true;});
+        video.setVideoURI(uri);
     }
     private void openTransfer(DownloadManager dm,long id){
         try{
@@ -1058,6 +1488,6 @@ public class Browser extends Activity {
     private void message(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     public void onBackPressed(){back();}
     @Override protected void onResume(){super.onResume();if(playUpdates!=null)playUpdates.resume();}
-    @Override protected void onPause(){if(playUpdates!=null)playUpdates.pause();saveSession();super.onPause();}
-    protected void onDestroy(){if(playUpdates!=null)playUpdates.close();searchQueue.shutdownNow();dismissPanel();for(WebView w:new ArrayList<>(tabs))close(w);super.onDestroy();}
+    @Override protected void onPause(){if(offlinePlayer!=null&&offlinePlayer.isPlaying())offlinePlayer.pause();if(playUpdates!=null)playUpdates.pause();saveSession();super.onPause();}
+    protected void onDestroy(){bookmarkIo.shutdownNow();if(playUpdates!=null)playUpdates.close();searchQueue.shutdownNow();webSearchQueue.shutdownNow();dismissPanel();for(WebView w:new ArrayList<>(tabs))close(w);super.onDestroy();}
 }
