@@ -1,0 +1,68 @@
+name: Nexus download recovery QA
+on:
+  workflow_dispatch:
+  push:
+    branches: [nexus-resilient-downloads]
+    paths:
+      - 'mobile/Android/**'
+      - 'mobile/tests/android_download_recovery.py'
+      - '.github/workflows/nexus-download-recovery.yml'
+permissions:
+  contents: read
+concurrency:
+  group: nexus-candidate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
+      - run: bash gradlew assembleDebug lintRelease
+        working-directory: mobile/Android
+      - run: sha256sum mobile/Android/app/build/outputs/apk/debug/app-debug.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nexus-Android-staged-test-only
+          path: |
+            mobile/Android/app/build/outputs/apk/debug/app-debug.apk
+            SHA256SUMS.txt
+          retention-days: 3
+          if-no-files-found: error
+  smoke:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        phase: [offline, retry]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Nexus-Android-staged-test-only
+      - run: sha256sum -c SHA256SUMS.txt
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: |
+            adb install mobile/Android/app/build/outputs/apk/debug/app-debug.apk
+            NEXUS_DOWNLOAD_PHASE=${{ matrix.phase }} python3 -u mobile/tests/android_download_recovery.py
