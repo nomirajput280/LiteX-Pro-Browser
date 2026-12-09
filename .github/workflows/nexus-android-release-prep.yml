@@ -1,0 +1,55 @@
+name: Nexus Android release preparation
+on:
+  push:
+    branches: [nexus-android-release-prep]
+    paths: ['mobile/Android/**', '.github/workflows/nexus-android-release-prep.yml']
+permissions:
+  contents: read
+concurrency:
+  group: nexus-android-release-prep
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
+      - name: Build unsigned release APK and bundle
+        working-directory: mobile/Android
+        run: bash gradlew --no-daemon assembleRelease bundleRelease lintRelease
+      - name: Verify package and release-only build
+        run: |
+          set -euo pipefail
+          base=mobile/Android/app/build/outputs
+          build_tools="$ANDROID_HOME/build-tools/35.0.0"
+          apk="$base/apk/release/app-release-unsigned.apk"
+          aab="$base/bundle/release/app-release.aab"
+          test -s "$apk"
+          test -s "$aab"
+          "$build_tools/aapt2" dump badging "$apk" > release-badging.txt
+          grep -F "package: name='com.rrrtech.nexusgx.browser' versionCode='6'" release-badging.txt
+          grep -F "sdkVersion:'29'" release-badging.txt
+          if grep -q '^application-debuggable' release-badging.txt; then
+            echo 'Unexpected debuggable release APK'; exit 1
+          fi
+          if "$build_tools/apksigner" verify "$apk" >/dev/null 2>&1; then
+            echo 'Unexpected signer on unsigned candidate'; exit 1
+          fi
+          mkdir -p unsigned-candidates
+          cp "$apk" unsigned-candidates/Nexus-GX-Pro-PENDING-SIGNING.apk
+          cp "$aab" unsigned-candidates/Nexus-GX-Pro-PENDING-SIGNING.aab
+          cp release-badging.txt unsigned-candidates/
+          (cd unsigned-candidates && sha256sum *.apk *.aab > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nexus-Android-unsigned-not-for-distribution
+          path: unsigned-candidates/
+          if-no-files-found: error
+          retention-days: 5
