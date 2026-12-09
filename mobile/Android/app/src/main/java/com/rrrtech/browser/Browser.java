@@ -64,7 +64,10 @@ public class Browser extends Activity {
     private static final String[] SITES = {"Google", "YouTube", "AI Markaz", "Noor360 Pro", "Facebook", "Instagram", "TikTok", "X", "Reddit", "Wikipedia", "ChatGPT", "Perplexity", "Amazon"};
     private static final String[] URLS = {"https://www.google.com", "https://www.youtube.com", "https://aimarkaz.xyz", "https://noor360.pro/", "https://www.facebook.com", "https://www.instagram.com", "https://www.tiktok.com", "https://x.com", "https://www.reddit.com", "https://www.wikipedia.org", "https://chatgpt.com", "https://www.perplexity.ai", "https://www.amazon.com"};
     private static final int NEXUS_ENGINE = ENGINES.length-1;
+    private static final String WEB_SEARCH_ENDPOINT="nexus_web_search_endpoint";
     private final java.util.concurrent.ExecutorService searchQueue=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final java.util.concurrent.ExecutorService webSearchQueue=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private java.util.concurrent.Future<?> webSearchTask;
     private java.util.concurrent.Future<?> searchTask;
     private int engineIndex(){int i=getPreferences(0).getInt("engine",NEXUS_ENGINE);return i>=0&&i<ENGINES.length?i:NEXUS_ENGINE;}
     private String engine(){return SEARCH[engineIndex()];}
@@ -264,11 +267,14 @@ public class Browser extends Activity {
                 addSearchResult(body,new NexusSearch.Result(SITES[k],Uri.parse(URLS[k]).getHost(),URLS[k]));
             }
         }
+        LinearLayout webRows=vertical();body.addView(webRows);
         body.addView(label("Wikipedia references · query sent to Wikipedia",14,muted()));
         TextView status=label("Searching…",14,muted());body.addView(status);
         resultPage.setFocusableInTouchMode(true);resultPage.requestFocus();
         panel(resultPage,true);Dialog opened=panel;
         opened.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        if(webSearchTask!=null)webSearchTask.cancel(true);
+        if(!privateSearch)offerWebSearch(webRows,query,opened);
         if(searchTask!=null)searchTask.cancel(true);
         searchTask=searchQueue.submit(()->{
             List<NexusSearch.Result> rows;
@@ -281,6 +287,53 @@ public class Browser extends Activity {
                 status.setVisibility(View.GONE);
                 for(NexusSearch.Result item:results)addSearchResult(body,item);
             });
+        });
+    }
+    private void offerWebSearch(LinearLayout rows,String query,Dialog opened){
+        java.net.URI endpoint=NexusWebSearch.endpoint(getPreferences(0).getString(WEB_SEARCH_ENDPOINT,""));
+        if(endpoint==null)return;
+        String origin=NexusWebSearch.origin(endpoint);
+        TextView button=action("Search web via "+origin,16,()->requestWebSearch(rows,query,opened,endpoint));
+        button.setContentDescription("Search web via "+origin);
+        rows.addView(button,new LinearLayout.LayoutParams(-1,dp(48)));
+        rows.addView(label("Only this button sends this query to "+origin+".",13,muted()));
+    }
+    private void requestWebSearch(LinearLayout rows,String query,Dialog opened,java.net.URI endpoint){
+        if(panel!=opened||!opened.isShowing())return;
+        rows.removeAllViews();
+        rows.addView(label("Web results via "+NexusWebSearch.origin(endpoint),15,muted()));
+        TextView spinner=label("Searching web…",14,muted());rows.addView(spinner);
+        webSearchTask=webSearchQueue.submit(()->{
+            List<NexusSearch.Result> items;
+            try{items=NexusWebSearch.query(endpoint,query);}catch(Exception unavailable){items=null;}
+            List<NexusSearch.Result> result=items;
+            runOnUiThread(()->{
+                if(isFinishing()||isDestroyed()||panel!=opened||!opened.isShowing())return;
+                if(result==null){spinner.setText("Web search unavailable. Verify the endpoint supports SearXNG JSON.");return;}
+                if(result.isEmpty()){spinner.setText("No web matches from this provider.");return;}
+                spinner.setVisibility(View.GONE);
+                for(NexusSearch.Result item:result)addSearchResult(rows,item);
+            });
+        });
+    }
+    private void configureWebSearch(){
+        EditText entry=newEdit("https://search.example.com/search");
+        entry.setSingleLine(true);
+        entry.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        entry.setText(getPreferences(0).getString(WEB_SEARCH_ENDPOINT,""));
+        LinearLayout container=vertical();container.setPadding(dp(20),0,dp(20),0);
+        container.addView(label("Use only a SearXNG server you trust and are allowed to use. The provider can see your submitted queries and IP address. No web queries are sent unless you tap Search web. This provider is not available in private tabs.",14,muted()));
+        container.addView(entry,new LinearLayout.LayoutParams(-1,dp(52)));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Web search provider")
+                .setView(container).setPositiveButton("Save provider",null)
+                .setNeutralButton("Disable",(d,i)->getPreferences(0).edit().remove(WEB_SEARCH_ENDPOINT).apply())
+                .setNegativeButton("Cancel",null).create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            java.net.URI parsed=NexusWebSearch.endpoint(entry.getText().toString().trim());
+            if(parsed==null){entry.setError("Use HTTPS and a path ending in /search. No credentials or query.");return;}
+            getPreferences(0).edit().putString(WEB_SEARCH_ENDPOINT,parsed.toASCIIString()).apply();
+            dialog.dismiss();
         });
     }
     private void addSearchResult(LinearLayout list,NexusSearch.Result item){
@@ -696,6 +749,7 @@ public class Browser extends Activity {
         setting(rows,"Downloads",this::downloads);
         setting(rows,"Notification settings",()->systemSettings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
         setting(rows,"Search settings · "+ENGINES[engineIndex()],()->{dismissPanel();chooseEngine();});
+        setting(rows,"Web search provider",()->{dismissPanel();configureWebSearch();});
         setting(rows,"Themes",this::themes);
         setting(rows,"Page text size · "+pageTextSize()+"%",()->{dismissPanel();choosePageText();});
         setting(rows,"Read later",()->{dismissPanel();readingList();});
@@ -1059,5 +1113,5 @@ public class Browser extends Activity {
     public void onBackPressed(){back();}
     @Override protected void onResume(){super.onResume();if(playUpdates!=null)playUpdates.resume();}
     @Override protected void onPause(){if(playUpdates!=null)playUpdates.pause();saveSession();super.onPause();}
-    protected void onDestroy(){if(playUpdates!=null)playUpdates.close();searchQueue.shutdownNow();dismissPanel();for(WebView w:new ArrayList<>(tabs))close(w);super.onDestroy();}
+    protected void onDestroy(){if(playUpdates!=null)playUpdates.close();searchQueue.shutdownNow();webSearchQueue.shutdownNow();dismissPanel();for(WebView w:new ArrayList<>(tabs))close(w);super.onDestroy();}
 }
