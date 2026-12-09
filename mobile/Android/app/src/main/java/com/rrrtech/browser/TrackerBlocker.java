@@ -14,6 +14,9 @@ final class TrackerBlocker {
     static final class Tab {
         // Per-tab state only, including in Incognito. WebView invokes interception off the UI thread.
         volatile String topHost = "";
+        private final java.util.concurrent.atomic.AtomicInteger blocked = new java.util.concurrent.atomic.AtomicInteger();
+        void countBlocked(){blocked.updateAndGet(n->n==Integer.MAX_VALUE?n:n+1);}
+        int blockedCount(){return blocked.get();}
         private final Set<String> pausedSites = ConcurrentHashMap.newKeySet();
         boolean paused(String host) { return pausedSites.contains(host); }
         void pause(String host) { if (!host.isEmpty() && pausedSites.size() < 64) pausedSites.add(host); }
