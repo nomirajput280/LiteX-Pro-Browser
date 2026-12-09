@@ -1,0 +1,29 @@
+name: Nexus Chrome-inspired Android QA
+on:
+  push:
+    branches: [nexus-chrome-inspired]
+    paths: ['mobile/Android/**', 'mobile/tests/**', '.github/workflows/nexus-chrome-inspired.yml']
+permissions:
+  contents: read
+concurrency:
+  group: nexus-chrome-inspired
+  cancel-in-progress: true
+jobs:
+  backup-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify bookmark size limits, scheme, dedupe and merge preservation
+        run: |
+          javac -d /tmp/nexus-bookmarks mobile/Android/app/src/main/java/com/rrrtech/browser/BookmarkBackup.java mobile/tests/BookmarkBackupTest.java
+          java -cp /tmp/nexus-bookmarks com.rrrtech.browser.BookmarkBackupTest
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
+      - run: bash gradlew assembleDebug lintRelease
+        working-directory: mobile/Android
