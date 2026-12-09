@@ -10,13 +10,13 @@ PACKAGE = "com.rrrtech.nexusgx.browser.debug"
 def adb(*args):
     return subprocess.check_output(["adb", *args], text=True, timeout=30)
 
-def node(attribute, value, tap=False):
+def node(attribute, value, tap=False, node_class=None):
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
         adb("shell", "uiautomator", "dump", "/sdcard/nexus-home-test.xml")
         root = ET.fromstring(adb("shell", "cat", "/sdcard/nexus-home-test.xml"))
         for n in root.iter("node"):
-            if n.get(attribute, "").casefold() == value.casefold() and n.get("enabled") != "false":
+            if n.get(attribute, "").casefold() == value.casefold() and n.get("enabled") != "false" and (not node_class or n.get("class") == node_class):
                 if tap:
                     x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
                     adb("shell", "input", "tap", str((x1 + x2)//2), str((y1 + y2)//2))
@@ -127,8 +127,29 @@ def check_core():
     node("text", "Nexus GX Pro")
     print("HTTPS page, Fit page, saved text-size choice and Read later save/remove checked.")
 
+def check_search():
+    launch_home()
+    node("content-desc", "Search engine: Nexus")
+    node("class", "android.widget.EditText", tap=True)
+    adb("shell", "input", "text", "Noor360")
+    node("content-desc", "Search", tap=True)
+    node("text", "‹     Nexus Search")
+    node("text", "Noor360 Pro", node_class="android.widget.TextView")
+    node("text", "Wikipedia references · query sent to Wikipedia")
+    print("Nexus default search stays in the app and matches Noor360 Pro.")
+    node("class", "android.widget.EditText", tap=True)
+    adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
+    for _ in range(len("Noor360")):
+        adb("shell", "input", "keyevent", "KEYCODE_DEL")
+    adb("shell", "input", "text", "Pakistan")
+    node("text", "Search", tap=True)
+    node("text", "Pakistan", node_class="android.widget.TextView")
+    print("Wikipedia references render inside the Nexus results screen.")
+
 phase = os.environ.get("NEXUS_SMOKE_PHASE", "all")
-assert phase in {"core", "downloads", "all"}
+assert phase in {"core", "downloads", "search", "all"}
+if phase == "search":
+    check_search()
 if phase in {"downloads", "all"}:
     check_download_and_noor()
 if phase in {"core", "all"}:
