@@ -500,9 +500,69 @@ public class Browser extends Activity {
         List<String> list=entries(key);list.remove(url);list.add(0,url);
         getPreferences(0).edit().putString(key,new JSONArray(list.subList(0,Math.min(300,list.size()))).toString()).apply();
     }
+    private static final int EXPORT_BOOKMARKS = 4110, IMPORT_BOOKMARKS = 4111;
+    private final java.util.concurrent.ExecutorService bookmarkIo=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private boolean bookmarkJob;
+    private void bookmarkBackupPanel(){
+        if(profiles.containsKey(active)){message("Bookmark backup is available in a regular tab.");return;}
+        new AlertDialog.Builder(this).setTitle("Bookmark backup")
+            .setMessage("Export regular saved bookmark URLs only. Links may contain private details, so keep your file somewhere trusted. Import adds missing links without replacing existing bookmarks.")
+            .setNegativeButton("Close",null)
+            .setNeutralButton("Import backup",(d,i)->pickBookmarkFile(false))
+            .setPositiveButton("Export backup",(d,i)->pickBookmarkFile(true)).show();
+    }
+    private void pickBookmarkFile(boolean export){
+        if(bookmarkJob){message("A bookmark backup operation is already running.");return;}
+        Intent intent=new Intent(export?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE).setType(export?"text/plain":"*/*");
+        if(export)intent.putExtra(Intent.EXTRA_TITLE,"Nexus-Bookmarks.txt");
+        try{startActivityForResult(intent,export?EXPORT_BOOKMARKS:IMPORT_BOOKMARKS);}
+        catch(ActivityNotFoundException e){message("Android document picker is unavailable.");}
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request!=EXPORT_BOOKMARKS&&request!=IMPORT_BOOKMARKS)return;
+        if(result!=RESULT_OK||data==null||bookmarkJob)return;
+        Uri file=data.getData();
+        if(file==null||!"content".equals(file.getScheme()))return;
+        bookmarkJob=true;
+        byte[] export=request==EXPORT_BOOKMARKS?BookmarkBackup.encode(entries("bookmarks")):null;
+        bookmarkIo.execute(()->{
+            List<String> imported=null;
+            boolean ok=false;
+            try{
+                if(export!=null){
+                    try(OutputStream output=getContentResolver().openOutputStream(file,"wt")){
+                        if(output==null)throw new IOException("No destination");
+                        output.write(export);
+                    }
+                }else{
+                    try(InputStream input=getContentResolver().openInputStream(file)){
+                        imported=BookmarkBackup.decode(input);
+                    }
+                }
+                ok=true;
+            }catch(IOException|RuntimeException ignored){}
+            final boolean success=ok;
+            final List<String> decoded=imported;
+            runOnUiThread(()->{
+                bookmarkJob=false;
+                if(isFinishing()||isDestroyed())return;
+                if(!success){message("Could not "+(export==null?"read this Nexus backup. Bookmarks were unchanged.":"save the bookmark backup."));return;}
+                if(export!=null){message("Bookmark backup saved.");return;}
+                List<String> existing=entries("bookmarks");
+                List<String> merged=BookmarkBackup.merge(existing,decoded);
+                int added=merged.size()-existing.size();
+                if(added>0)getPreferences(0).edit().putString("bookmarks",new JSONArray(merged).toString()).apply();
+                message(added==0?"No bookmarks added. Existing bookmarks were kept.":added+" bookmark(s) added. Existing bookmarks were kept.");
+            });
+        });
+    }
     private void library(String key){
         List<String> list=entries(key);
-        new AlertDialog.Builder(this).setTitle(key.equals("history")?"History":"Bookmarks").setItems(list.toArray(new String[0]),(d,i)->navigate(list.get(i))).setNegativeButton("Close",null).show();
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(key.equals("history")?"History":"Bookmarks").setItems(list.toArray(new String[0]),(d,i)->navigate(list.get(i))).setNegativeButton("Close",null);
+        if(key.equals("bookmarks")&&!profiles.containsKey(active))dialog.setNeutralButton("Backup / restore",(d,i)->bookmarkBackupPanel());
+        dialog.show();
     }
     private boolean webPage(){return active!=null&&!homeTabs.contains(active)&&https(active.getUrl());}
     private void dismissPanel(){if(panel!=null){panel.dismiss();panel=null;}}
@@ -534,7 +594,7 @@ public class Browser extends Activity {
         tile(first,"◐","Themes",ACCENTS[3],this::themes);
         tile(first,"⊞","More tools",ACCENTS[4],this::toolsPanel);
         LinearLayout next=new LinearLayout(this);card.addView(next);
-        tile(next,"★","Add bookmark",ACCENTS[0],()->{dismissPanel();if(webPage()){remember("bookmarks",active.getUrl());message("Bookmark saved");}else message("Open a page first.");});
+        tile(next,"★","Add bookmark",ACCENTS[0],()->{dismissPanel();if(profiles.containsKey(active)){message("Switch to a regular tab before saving bookmarks.");return;}if(webPage()){remember("bookmarks",active.getUrl());message("Bookmark saved");}else message("Open a page first.");});
         tile(next,"☾",night?"Light":"Night",ACCENTS[1],()->{dismissPanel();setNight(!night);});
         tile(next,"↻","Refresh",ACCENTS[2],()->{dismissPanel();if(webPage())active.reload();});
         tile(next,"□","Incognito",ACCENTS[3],()->{dismissPanel();open(true,null);});
@@ -689,6 +749,7 @@ public class Browser extends Activity {
         content.addView(action("‹     Settings",21,this::dismissPanel));ScrollView sc=new ScrollView(this);content.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout rows=vertical();sc.addView(rows);
         setting(rows,"Check for updates",()->{dismissPanel();playUpdates.check(true);});
+        if(!profiles.containsKey(active))setting(rows,"Bookmark backup / restore",()->{dismissPanel();bookmarkBackupPanel();});
         setting(rows,"Set as default browser",this::defaultBrowser);
         setting(rows,"VPN settings",this::vpnSettings);
         setting(rows,blockImages?"Speed mode · On":"Speed mode · Off",()->{toggleImages();settingsPanel();});
@@ -1059,5 +1120,5 @@ public class Browser extends Activity {
     public void onBackPressed(){back();}
     @Override protected void onResume(){super.onResume();if(playUpdates!=null)playUpdates.resume();}
     @Override protected void onPause(){if(playUpdates!=null)playUpdates.pause();saveSession();super.onPause();}
-    protected void onDestroy(){if(playUpdates!=null)playUpdates.close();searchQueue.shutdownNow();dismissPanel();for(WebView w:new ArrayList<>(tabs))close(w);super.onDestroy();}
+    protected void onDestroy(){bookmarkIo.shutdownNow();if(playUpdates!=null)playUpdates.close();searchQueue.shutdownNow();dismissPanel();for(WebView w:new ArrayList<>(tabs))close(w);super.onDestroy();}
 }
