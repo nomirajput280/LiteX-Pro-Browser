@@ -1,0 +1,26 @@
+name: Nexus media download center checks
+on:
+  push:
+    branches: [nexus-media-download-center]
+    paths: ['.github/workflows/nexus-media-download-center.yml', 'mobile/Android/**', 'mobile/tests/**']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Test batch and source quality input
+        run: |
+          javac -d /tmp/nexus-media-tests mobile/Android/app/src/main/java/com/rrrtech/browser/MediaLinks.java mobile/tests/MediaLinksTest.java
+          java -cp /tmp/nexus-media-tests com.rrrtech.browser.MediaLinksTest
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
+      - run: bash gradlew assembleDebug lintRelease
+        working-directory: mobile/Android
