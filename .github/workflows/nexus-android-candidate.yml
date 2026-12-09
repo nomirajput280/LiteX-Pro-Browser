@@ -1,8 +1,8 @@
-name: Nexus Android Beta 5 QA
+name: Nexus Search Reliability QA
 on:
   workflow_dispatch:
   push:
-    branches: [nexus-public-beta-5]
+    branches: [nexus-search-reliability]
     paths:
       - 'mobile/Android/**'
       - 'mobile/tests/android_home_smoke.py'
@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phase: [search, core, downloads, noor, updates]
+        phase: [search, core]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -78,7 +78,7 @@ jobs:
       - name: Upload the exact APK that passed all smoke phases
         uses: actions/upload-artifact@v4
         with:
-          name: Nexus-Android-Beta-5-tested-candidate
+          name: Nexus-Search-Reliability-tested-candidate
           path: |
             mobile/Android/app/build/outputs/apk/debug/app-debug.apk
             SHA256SUMS.txt
