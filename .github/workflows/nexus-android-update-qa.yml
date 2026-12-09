@@ -1,0 +1,50 @@
+name: Nexus Android in-place update QA
+on:
+  push:
+    branches: [nexus-android-update-readiness]
+    paths: ['.github/workflows/nexus-android-update-qa.yml', 'mobile/tests/**']
+permissions:
+  contents: read
+concurrency:
+  group: nexus-android-update-readiness
+  cancel-in-progress: true
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 0b5a347cf68580eb5e7ddebde995b105b903a0ff
+          path: previous
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
+      - name: Build both versions with the same disposable emulator signing identity
+        run: |
+          (cd previous/mobile/Android && bash gradlew assembleDebug)
+          (cd mobile/Android && bash gradlew assembleDebug)
+          old=previous/mobile/Android/app/build/outputs/apk/debug/app-debug.apk
+          new=mobile/Android/app/build/outputs/apk/debug/app-debug.apk
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signer" verify --print-certs "$old" | grep -F 'certificate SHA-256 digest:' > old-signature.txt
+          "$signer" verify --print-certs "$new" | grep -F 'certificate SHA-256 digest:' > new-signature.txt
+          cmp old-signature.txt new-signature.txt
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: python3 -u mobile/tests/android_in_place_update.py previous/mobile/Android/app/build/outputs/apk/debug/app-debug.apk mobile/Android/app/build/outputs/apk/debug/app-debug.apk
