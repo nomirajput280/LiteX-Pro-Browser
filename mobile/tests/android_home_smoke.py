@@ -162,24 +162,25 @@ def check_owned_index():
     node("text", "Sultan Muhammad Fateh · Season 4 Episode 92 (TRT 1)")
     print("Nexus Android displays the official episode link from its built-in index.")
 
-phase = os.environ.get("NEXUS_SMOKE_PHASE", "all")
-assert phase in {"core", "downloads", "search", "noor", "updates", "owned-index", "all"}
-if phase == "owned-index":
-    check_owned_index()
-if phase == "search":
-    check_search()
-if phase in {"downloads", "all"}:
-    check_download()
-if phase == "noor":
-    check_noor()
-if phase == "updates":
-    launch_home()
-    node("content-desc", "Browser menu", tap=True)
-    node("text", "Settings", tap=True)
-    node("text", "Check for updates   ›", tap=True)
-    node("text", "Nexus updates")
-    node("text", "Open releases")
-    node("text", "Cancel", tap=True)
-    print("Sideloaded build offers an explicit GitHub release check without installing anything.")
-if phase in {"core", "all"}:
-    check_core()
+if __name__ == "__main__":
+    phase = os.environ.get("NEXUS_SMOKE_PHASE", "all")
+    assert phase in {"core", "downloads", "search", "noor", "updates", "owned-index", "all"}
+    if phase == "owned-index":
+        check_owned_index()
+    if phase == "search":
+        check_search()
+    if phase in {"downloads", "all"}:
+        check_download()
+    if phase == "noor":
+        check_noor()
+    if phase == "updates":
+        launch_home()
+        node("content-desc", "Browser menu", tap=True)
+        node("text", "Settings", tap=True)
+        node("text", "Check for updates   ›", tap=True)
+        node("text", "Nexus updates")
+        node("text", "Open releases")
+        node("text", "Cancel", tap=True)
+        print("Sideloaded build offers an explicit GitHub release check without installing anything.")
+    if phase in {"core", "all"}:
+        check_core()

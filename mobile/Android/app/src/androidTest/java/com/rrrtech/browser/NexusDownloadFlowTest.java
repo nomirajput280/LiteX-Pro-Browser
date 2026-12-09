@@ -16,6 +16,7 @@ import androidx.test.uiautomator.Until;
 import java.io.InputStream;
 import java.security.MessageDigest;
 import java.util.Locale;
+import java.util.regex.Pattern;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import static org.junit.Assert.*;
@@ -31,7 +32,15 @@ public class NexusDownloadFlowTest {
         assertNotNull("UI node missing: "+selector,node);
         return node;
     }
-    private void choose(String text){await(By.text(text)).click();}
+    private void choose(String text){
+        await(By.text(Pattern.compile(Pattern.quote(text),Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE))).click();
+    }
+    private void confirm(String expected){
+        // Platform AlertDialog buttons are often rendered as REVIEW/SAVE.
+        UiObject2 button=await(By.res("android","button1"));
+        assertTrue("Unexpected positive action: "+button.getText(),expected.equalsIgnoreCase(button.getText()));
+        button.click();
+    }
     private void input(String value){
         UiObject2 edit=await(By.clazz("android.widget.EditText"));
         edit.setText(value);
@@ -45,18 +54,18 @@ public class NexusDownloadFlowTest {
         choose("Download tools");
         choose("Batch download");
         input(URL+"\nhttps://example.com/sample.mp4");
-        choose("Review");
+        confirm("Review");
         await(By.textContains("SHA256SUMS.txt"));
         await(By.textContains("sample.mp4"));
         choose("Cancel");
         choose("Download tools");
         choose("Choose source quality");
         input("Source original | "+URL);
-        choose("Review");
+        confirm("Review");
         choose("Source original · github.com");
         await(By.text("Save download?"));
-        await(By.text("Unmetered only"));
-        choose("Save");
+        await(By.res("android","button3"));
+        confirm("Save");
 
         DownloadManager dm=c.getSystemService(DownloadManager.class);
         assertNotNull(dm);
