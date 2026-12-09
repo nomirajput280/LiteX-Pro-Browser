@@ -34,6 +34,8 @@ import java.util.*;
 
 public class Browser extends Activity {
     private static final String TRANSFERS = "nexus_regular_download_ids";
+    private int downloadSort;
+    private VideoView offlinePlayer;
     private static final String PAGE_TEXT_SIZE = "page_text_size";
     private static final String READING_LIST = "reading_list";
     private static final int DEFAULT_PAGE_TEXT_SIZE = 110;
@@ -909,6 +911,60 @@ public class Browser extends Activity {
             message(privateTransfer?"Download queued. The file persists in Android Downloads.":"Download queued in Nexus Download Center.");
         }catch(RuntimeException e){message("Download could not be started.");}
     }
+    private void enterMediaLinks(boolean chooseVersion){
+        boolean privateTransfer=profiles.containsKey(active);
+        EditText field=newEdit(chooseVersion?"720p MP4 | https://example.com/video.mp4":"One https:// file link per line");
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        field.setMinLines(3);
+        if(privateTransfer)field.setImeOptions(field.getImeOptions()|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(24576)});
+        AlertDialog input=new AlertDialog.Builder(this).setTitle(chooseVersion?"Choose source quality":"Batch download")
+            .setMessage(chooseVersion?"Paste up to 10 versions the source offers, one per line: label | HTTPS link. Nexus does not convert or extract streams.":"Paste up to 10 direct HTTPS links, one per line. Review them before saving.")
+            .setView(field).setNegativeButton("Cancel",null).setPositiveButton("Review",null).create();
+        input.setOnShowListener(d->input.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+            List<MediaLinks.Item> items;
+            try {items=MediaLinks.parse(field.getText().toString(),chooseVersion);}
+            catch(IllegalArgumentException invalid){field.setError(invalid.getMessage());return;}
+            input.dismiss();
+            if(chooseVersion){
+                String[] choices=new String[items.size()];
+                for(int i=0;i<items.size();i++)choices[i]=items.get(i).label+" · "+Uri.parse(items.get(i).url).getHost();
+                new AlertDialog.Builder(this).setTitle("Available source versions").setItems(choices,(dlg,i)->
+                    confirmDownload(items.get(i).url,null,null,privateTransfer)).setNegativeButton("Cancel",null).show();
+            }else{
+                StringBuilder review=new StringBuilder();
+                ArrayList<String> names=new ArrayList<>();
+                Set<String> used=new HashSet<>();
+                for(MediaLinks.Item item:items){
+                    String name=downloadFileName(item.url,null,null),original=name;int count=2;
+                    while(!used.add(name.toLowerCase(Locale.ROOT))){
+                        int dot=original.lastIndexOf('.');
+                        name=dot>0?original.substring(0,dot)+" ("+(count++)+")"+original.substring(dot):original+" ("+(count++)+")";
+                    }
+                    names.add(name);review.append(name).append(" · ").append(Uri.parse(item.url).getHost()).append('\n');
+                }
+                review.append("\nFiles remain in Android Downloads.");
+                new AlertDialog.Builder(this).setTitle("Save "+items.size()+" downloads?")
+                    .setMessage(review.toString()).setNegativeButton("Cancel",null)
+                    .setNeutralButton("Unmetered only",(dlg,i)->enqueueBatch(items,names,privateTransfer,true))
+                    .setPositiveButton("Save",(dlg,i)->enqueueBatch(items,names,privateTransfer,false)).show();
+            }
+        }));
+        input.show();
+    }
+    private void enqueueBatch(List<MediaLinks.Item> items,List<String> names,boolean privateTransfer,boolean unmeteredOnly){
+        for(int i=0;i<items.size();i++)enqueueDownload(items.get(i).url,names.get(i),null,privateTransfer,unmeteredOnly);
+        downloads();
+    }
+    private void mediaDownloadTools(){
+        new AlertDialog.Builder(this).setTitle("Download tools")
+            .setItems(new String[]{"Batch download","Choose source quality","Sort downloads"},(d,i)->{
+                if(i<2)enterMediaLinks(i==1);
+                else new AlertDialog.Builder(this).setTitle("Sort downloads").setSingleChoiceItems(
+                    new String[]{"Newest first","Name","Size"},downloadSort,(dlg,k)->{downloadSort=k;dlg.dismiss();downloads();})
+                    .setNegativeButton("Cancel",null).show();
+            }).setNegativeButton("Close",null).show();
+    }
     private void downloads(){
         LinearLayout parent=vertical();parent.setBackgroundColor(paper());parent.setPadding(dp(15),dp(10),dp(15),dp(10));
         parent.addView(action("‹     Download Center",21,this::dismissPanel));
@@ -919,6 +975,7 @@ public class Browser extends Activity {
         actions.addView(refresh,new LinearLayout.LayoutParams(0,dp(48),1));
         actions.addView(all,new LinearLayout.LayoutParams(0,dp(48),1));
         actions.addView(link,new LinearLayout.LayoutParams(0,dp(48),1));
+        parent.addView(action("Download tools",14,this::mediaDownloadTools),new LinearLayout.LayoutParams(-1,dp(42)));
         TextView hint=label("Regular Nexus downloads appear here. Files may also appear in Android Downloads.",13,muted());
         hint.setPadding(dp(8),dp(8),dp(8),dp(12));parent.addView(hint);
         ScrollView scroll=new ScrollView(this);parent.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
@@ -950,8 +1007,11 @@ public class Browser extends Activity {
                 rows.removeAllViews();
                 if(!read){rows.addView(label("Download Center unavailable. Try Android Downloads.",14,muted()));return;}
                 if(results.isEmpty()){rows.addView(label("No recent Nexus downloads. Older files may be in Android Downloads.",14,muted()));return;}
-                for(long id:ids){
-                    Transfer t=results.get(id);if(t==null)continue;
+                ArrayList<Transfer> ordered=new ArrayList<>();
+                for(long id:ids){Transfer t=results.get(id);if(t!=null)ordered.add(t);}
+                if(downloadSort==1)ordered.sort(Comparator.comparing(t->t.title,String.CASE_INSENSITIVE_ORDER));
+                if(downloadSort==2)ordered.sort(Comparator.comparingLong((Transfer t)->t.total).reversed());
+                for(Transfer t:ordered){
                     LinearLayout row=vertical();row.setPadding(dp(10),dp(7),dp(10),dp(3));row.setBackground(shape(tint(),14));
                     LinearLayout.LayoutParams space=new LinearLayout.LayoutParams(-1,-2);space.bottomMargin=dp(8);rows.addView(row,space);
                     TextView title=label(t.title,16,ink());title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);row.addView(title);
@@ -961,12 +1021,49 @@ public class Browser extends Activity {
                         ProgressBar progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setProgress(percent);
                         row.addView(progress,new LinearLayout.LayoutParams(-1,dp(5)));
                     }
-                    if(t.status==DownloadManager.STATUS_SUCCESSFUL)row.addView(action("Open file",13,()->openTransfer(dm,t.id)));
+                    if(t.status==DownloadManager.STATUS_SUCCESSFUL){
+                        row.addView(action("Open file",13,()->openTransfer(dm,t.id)));
+                        row.addView(action("File options",13,()->downloadFileOptions(dm,t)));
+                    }
                     if(t.status==DownloadManager.STATUS_PENDING||t.status==DownloadManager.STATUS_RUNNING||t.status==DownloadManager.STATUS_PAUSED)
                         row.addView(action("Cancel download",13,()->cancelTransfer(dm,t)));
                 }
             });
         },"nexus-downloads").start();
+    }
+    private void downloadFileOptions(DownloadManager dm,Transfer t){
+        try {
+            Uri uri=dm.getUriForDownloadedFile(t.id);
+            String mime=dm.getMimeTypeForDownloadedFile(t.id);
+            if(uri==null||!"content".equals(uri.getScheme())){message("File is unavailable.");return;}
+            boolean media=mime!=null&&(mime.startsWith("video/")||mime.startsWith("audio/"));
+            String[] actions=media?new String[]{"Play offline","Share file"}:new String[]{"Share file"};
+            new AlertDialog.Builder(this).setTitle(t.title).setItems(actions,(d,i)->{
+                if(media&&i==0)playDownloadedMedia(uri,t.title);
+                else {
+                    Intent share=new Intent(Intent.ACTION_SEND).setType(mime==null?"application/octet-stream":mime);
+                    share.putExtra(Intent.EXTRA_STREAM,uri);
+                    share.setClipData(ClipData.newUri(getContentResolver(),"Nexus download",uri));
+                    share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    try{startActivity(Intent.createChooser(share,"Share downloaded file"));}
+                    catch(RuntimeException notAvailable){message("Could not share this file.");}
+                }
+            }).setNegativeButton("Close",null).show();
+        }catch(RuntimeException e){message("File is unavailable.");}
+    }
+    private void playDownloadedMedia(Uri uri,String title){
+        LinearLayout body=vertical();body.setBackgroundColor(paper());body.setPadding(dp(12),dp(8),dp(12),dp(12));
+        body.addView(action("‹     "+title,16,this::downloads));
+        TextView state=label("Preparing local file…",14,muted());body.addView(state);
+        VideoView video=new VideoView(this);
+        body.addView(video,new LinearLayout.LayoutParams(-1,0,1));
+        MediaController controller=new MediaController(this);controller.setAnchorView(video);video.setMediaController(controller);
+        body.addView(action("Show playback controls",14,()->controller.show()));
+        panel(body,true);Dialog playing=panel;offlinePlayer=video;
+        playing.setOnDismissListener(d->{video.stopPlayback();if(offlinePlayer==video)offlinePlayer=null;});
+        video.setOnPreparedListener(player->{state.setText("Playing a saved local file");video.start();controller.show();});
+        video.setOnErrorListener((player,what,extra)->{state.setText("This file format cannot play here. Try Open file in Downloads.");return true;});
+        video.setVideoURI(uri);
     }
     private void openTransfer(DownloadManager dm,long id){
         try{
@@ -1058,6 +1155,6 @@ public class Browser extends Activity {
     private void message(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     public void onBackPressed(){back();}
     @Override protected void onResume(){super.onResume();if(playUpdates!=null)playUpdates.resume();}
-    @Override protected void onPause(){if(playUpdates!=null)playUpdates.pause();saveSession();super.onPause();}
+    @Override protected void onPause(){if(offlinePlayer!=null&&offlinePlayer.isPlaying())offlinePlayer.pause();if(playUpdates!=null)playUpdates.pause();saveSession();super.onPause();}
     protected void onDestroy(){if(playUpdates!=null)playUpdates.close();searchQueue.shutdownNow();dismissPanel();for(WebView w:new ArrayList<>(tabs))close(w);super.onDestroy();}
 }
