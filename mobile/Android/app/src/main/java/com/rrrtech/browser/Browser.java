@@ -62,7 +62,7 @@ public class Browser extends Activity {
     private static final String[] ENGINES = {"Google", "Bing", "DuckDuckGo", "Brave", "Yahoo", "Ecosia", "Yandex"};
     private static final String[] SEARCH = {"https://www.google.com/search?q=", "https://www.bing.com/search?q=", "https://duckduckgo.com/?q=", "https://search.brave.com/search?q=", "https://search.yahoo.com/search?p=", "https://www.ecosia.org/search?q=", "https://yandex.com/search/?text="};
     private static final String[] SITES = {"Google", "YouTube", "AI Markaz", "Noor360 Pro", "Facebook", "Instagram", "TikTok", "X", "Reddit", "Wikipedia", "ChatGPT", "Perplexity", "Amazon"};
-    private static final String[] URLS = {"https://www.google.com", "https://www.youtube.com", "https://aimarkaz.xyz", "https://noor360pro.pages.dev", "https://www.facebook.com", "https://www.instagram.com", "https://www.tiktok.com", "https://x.com", "https://www.reddit.com", "https://www.wikipedia.org", "https://chatgpt.com", "https://www.perplexity.ai", "https://www.amazon.com"};
+    private static final String[] URLS = {"https://www.google.com", "https://www.youtube.com", "https://aimarkaz.xyz", "https://noor360.pro/", "https://www.facebook.com", "https://www.instagram.com", "https://www.tiktok.com", "https://x.com", "https://www.reddit.com", "https://www.wikipedia.org", "https://chatgpt.com", "https://www.perplexity.ai", "https://www.amazon.com"};
     private int engineIndex(){int i=getPreferences(0).getInt("engine",0);return i>=0&&i<ENGINES.length?i:0;}
     private String engine(){return SEARCH[engineIndex()];}
 
@@ -491,9 +491,25 @@ public class Browser extends Activity {
             if(start+4>=SITES.length)tile(row,"+","Add site",accent(),()->{dismissPanel();addSite();});
         }
         List<String> custom=entries("shortcuts");if(!custom.isEmpty()){
+            card.addView(action("Manage shortcuts",15,()->{dismissPanel();manageShortcuts();}));
             LinearLayout row=new LinearLayout(this);card.addView(row);
             for(String url:custom)tile(row,"↗",Uri.parse(url).getHost(),accent(),()->{dismissPanel();navigate(url);});
         }
+    }
+    private void manageShortcuts(){
+        List<String> saved=entries("shortcuts");
+        AlertDialog.Builder picker=new AlertDialog.Builder(this).setTitle("Manage shortcuts").setNegativeButton("Close",null);
+        if(saved.isEmpty())picker.setMessage("No custom shortcuts. Use More > Add site to add one.");
+        else picker.setItems(saved.toArray(new String[0]),(dialog,index)->{
+            String url=saved.get(index);
+            new AlertDialog.Builder(this).setTitle("Remove shortcut?").setMessage(url)
+                .setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,i)->{
+                    List<String> current=entries("shortcuts");current.remove(url);
+                    getPreferences(0).edit().putString("shortcuts",new JSONArray(current).toString()).apply();
+                    manageShortcuts();
+                }).show();
+        });
+        picker.show();
     }
     private void addSite(){
         EditText url=newEdit("https://example.com");new AlertDialog.Builder(this).setTitle("Add a site")
@@ -614,6 +630,7 @@ public class Browser extends Activity {
         setting(rows,"Themes",this::themes);
         setting(rows,"Page text size · "+pageTextSize()+"%",()->{dismissPanel();choosePageText();});
         setting(rows,"Read later",()->{dismissPanel();readingList();});
+        setting(rows,"Manage shortcuts",()->{dismissPanel();manageShortcuts();});
         setting(rows,"Clear browsing history",this::clearHistory);
         setting(rows,"About Nexus",()->new AlertDialog.Builder(this).setTitle("Nexus GX Pro").setMessage("RRR Tech Limited\nAndroid preview · based on Android System WebView").setPositiveButton("OK",null).show());
         panel(content,true);
