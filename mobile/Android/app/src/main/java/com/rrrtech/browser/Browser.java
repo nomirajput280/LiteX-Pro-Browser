@@ -688,6 +688,7 @@ public class Browser extends Activity {
         LinearLayout content=vertical();content.setBackgroundColor(paper());content.setPadding(dp(16),dp(8),dp(16),dp(10));
         content.addView(action("‹     Settings",21,this::dismissPanel));ScrollView sc=new ScrollView(this);content.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout rows=vertical();sc.addView(rows);
+        setting(rows,"Check for updates",()->{dismissPanel();playUpdates.check(true);});
         setting(rows,"Set as default browser",this::defaultBrowser);
         setting(rows,"VPN settings",this::vpnSettings);
         setting(rows,blockImages?"Speed mode · On":"Speed mode · Off",()->{toggleImages();settingsPanel();});
@@ -696,7 +697,6 @@ public class Browser extends Activity {
         setting(rows,"Notification settings",()->systemSettings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
         setting(rows,"Search settings · "+ENGINES[engineIndex()],()->{dismissPanel();chooseEngine();});
         setting(rows,"Themes",this::themes);
-        setting(rows,"Check for updates",()->{dismissPanel();playUpdates.check(true);});
         setting(rows,"Page text size · "+pageTextSize()+"%",()->{dismissPanel();choosePageText();});
         setting(rows,"Read later",()->{dismissPanel();readingList();});
         setting(rows,"Manage shortcuts",()->{dismissPanel();manageShortcuts();});
