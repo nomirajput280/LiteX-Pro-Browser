@@ -1,13 +1,13 @@
-name: Nexus Organization Android QA
+name: Nexus Noor360 Shortcut Android QA
 # Candidate checks only: this workflow never publishes an APK.
 on:
   push:
-    branches: [nexus-browser-organize]
+    branches: [nexus-noor-shortcut-qa]
     paths: ['mobile/Android/**', 'mobile/tests/**', '.github/workflows/nexus-integrated-android-qa.yml']
 permissions:
   contents: read
 concurrency:
-  group: nexus-browser-organize
+  group: nexus-noor-shortcut-qa
   cancel-in-progress: true
 jobs:
   build:
@@ -49,7 +49,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phase: [owned-index, search, downloads, core, noor, updates, web-fixtures]
+        phase: [noor]
     steps:
       - uses: actions/checkout@v4
         with:

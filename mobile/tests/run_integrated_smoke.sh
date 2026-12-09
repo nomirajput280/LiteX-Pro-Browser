@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 trap 'status=$?; if ((status)); then timeout 12s adb logcat -b crash -d -t 100 || true; fi' EXIT
-if [[ "$PHASE" == web-fixtures || "$PHASE" == downloads ]]; then
-  if [[ "$PHASE" == web-fixtures ]]; then test_class=NexusWebSearchTest; else test_class=NexusDownloadFlowTest; fi
+if [[ "$PHASE" == web-fixtures || "$PHASE" == downloads || "$PHASE" == noor ]]; then
+  case "$PHASE" in
+    web-fixtures) test_class=NexusWebSearchTest ;;
+    downloads) test_class=NexusDownloadFlowTest ;;
+    noor) test_class=NexusNoorShortcutTest ;;
+  esac
   adb install mobile/Android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
   entry=$(adb shell pm list instrumentation | grep com.rrrtech.nexusgx.browser.debug.test | awk '{print $1}' | cut -d: -f2 | tr -d '\r')
   [ -n "$entry" ]
