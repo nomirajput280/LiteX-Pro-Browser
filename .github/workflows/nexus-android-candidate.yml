@@ -1,8 +1,8 @@
-name: Nexus Android candidate QA
+name: Nexus Search Android QA
 on:
   workflow_dispatch:
   push:
-    branches: [nexus-android-native-home]
+    branches: [nexus-search-native]
     paths:
       - 'mobile/Android/**'
       - 'mobile/tests/android_home_smoke.py'
@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phase: [downloads, core]
+        phase: [search, core]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -78,7 +78,7 @@ jobs:
       - name: Upload the exact APK that passed both smoke phases
         uses: actions/upload-artifact@v4
         with:
-          name: Nexus-Android-tested-candidate
+          name: Nexus-Search-tested-candidate
           path: |
             mobile/Android/app/build/outputs/apk/debug/app-debug.apk
             SHA256SUMS.txt
