@@ -59,11 +59,14 @@ public class Browser extends Activity {
     private ProgressBar progress;
     private WebView active;
     private boolean blockImages;
-    private static final String[] ENGINES = {"Google", "Bing", "DuckDuckGo", "Brave", "Yahoo", "Ecosia", "Yandex"};
+    private static final String[] ENGINES = {"Google", "Bing", "DuckDuckGo", "Brave", "Yahoo", "Ecosia", "Yandex", "Nexus"};
     private static final String[] SEARCH = {"https://www.google.com/search?q=", "https://www.bing.com/search?q=", "https://duckduckgo.com/?q=", "https://search.brave.com/search?q=", "https://search.yahoo.com/search?p=", "https://www.ecosia.org/search?q=", "https://yandex.com/search/?text="};
     private static final String[] SITES = {"Google", "YouTube", "AI Markaz", "Noor360 Pro", "Facebook", "Instagram", "TikTok", "X", "Reddit", "Wikipedia", "ChatGPT", "Perplexity", "Amazon"};
     private static final String[] URLS = {"https://www.google.com", "https://www.youtube.com", "https://aimarkaz.xyz", "https://noor360.pro/", "https://www.facebook.com", "https://www.instagram.com", "https://www.tiktok.com", "https://x.com", "https://www.reddit.com", "https://www.wikipedia.org", "https://chatgpt.com", "https://www.perplexity.ai", "https://www.amazon.com"};
-    private int engineIndex(){int i=getPreferences(0).getInt("engine",0);return i>=0&&i<ENGINES.length?i:0;}
+    private static final int NEXUS_ENGINE = ENGINES.length-1;
+    private final java.util.concurrent.ExecutorService searchQueue=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private java.util.concurrent.Future<?> searchTask;
+    private int engineIndex(){int i=getPreferences(0).getInt("engine",NEXUS_ENGINE);return i>=0&&i<ENGINES.length?i:NEXUS_ENGINE;}
     private String engine(){return SEARCH[engineIndex()];}
 
 
@@ -212,7 +215,12 @@ public class Browser extends Activity {
     private boolean https(String s){if(s==null)return false; Uri u=Uri.parse(s); return "https".equalsIgnoreCase(u.getScheme()) && u.getHost()!=null;}
     private void navigate(String s){
         s=s.trim(); if(s.isEmpty())return;
-        if(!https(s)) s=s.matches("[A-Za-z0-9.-]+\\.[A-Za-z]{2,}([/:?#][^ ]*)?")?"https://"+s:engine()+Uri.encode(s);
+        if(!https(s)){
+            boolean hostLike=s.matches("[A-Za-z0-9.-]+\\.[A-Za-z]{2,}([/:?#][^ ]*)?");
+            if(hostLike)s="https://"+s;
+            else if(engineIndex()==NEXUS_ENGINE){nexusResults(s);return;}
+            else s=engine()+Uri.encode(s);
+        }
         if(active==null)return;
         if (!profiles.containsKey(active)) sessionUrls.put(active, s);
         if(homeTabs.remove(active))show(active);
@@ -221,6 +229,66 @@ public class Browser extends Activity {
         active.requestFocus();
         android.view.inputmethod.InputMethodManager keyboard=getSystemService(android.view.inputmethod.InputMethodManager.class);
         if(keyboard!=null)keyboard.hideSoftInputFromWindow(address.getWindowToken(),0);
+    }
+    private void nexusResults(String query){
+        if(active==null||query.isEmpty())return;
+        if(query.length()>NexusSearch.MAX_QUERY){message("Search is limited to 240 characters.");return;}
+        boolean privateSearch=profiles.containsKey(active);
+        View focus=getCurrentFocus();
+        android.view.inputmethod.InputMethodManager keyboard=getSystemService(android.view.inputmethod.InputMethodManager.class);
+        if(focus!=null&&keyboard!=null)keyboard.hideSoftInputFromWindow(focus.getWindowToken(),0);
+        LinearLayout resultPage=vertical();
+        resultPage.setBackgroundColor(paper());
+        resultPage.setPadding(dp(16),dp(5),dp(16),dp(12));
+        resultPage.addView(action("‹     Nexus Search",22,this::dismissPanel));
+        LinearLayout form=new LinearLayout(this);resultPage.addView(form);
+        EditText input=newEdit("Search with Nexus");input.setText(query);
+        if(privateSearch)input.setImeOptions(input.getImeOptions()|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        form.addView(input,new LinearLayout.LayoutParams(0,dp(50),1));
+        Runnable resubmit=()->nexusResults(input.getText().toString().trim());
+        form.addView(action("Search",14,resubmit),new LinearLayout.LayoutParams(dp(74),dp(50)));
+        input.setOnEditorActionListener((v,action,event)->{
+            if(action==EditorInfo.IME_ACTION_GO||(event!=null&&event.getKeyCode()==KeyEvent.KEYCODE_ENTER&&event.getAction()==KeyEvent.ACTION_DOWN)){resubmit.run();return true;}
+            return false;
+        });
+        ScrollView scroll=new ScrollView(this);
+        resultPage.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout body=vertical();scroll.addView(body);
+        String needle=query.toLowerCase(Locale.ROOT);
+        boolean found=false;
+        for(int k=0;k<SITES.length;k++){
+            if(SITES[k].toLowerCase(Locale.ROOT).contains(needle)||URLS[k].toLowerCase(Locale.ROOT).contains(needle)){
+                if(!found){body.addView(label("Nexus shortcuts",15,muted()));found=true;}
+                addSearchResult(body,new NexusSearch.Result(SITES[k],Uri.parse(URLS[k]).getHost(),URLS[k]));
+            }
+        }
+        body.addView(label("Wikipedia references · query sent to Wikipedia",14,muted()));
+        TextView status=label("Searching…",14,muted());body.addView(status);
+        resultPage.setFocusableInTouchMode(true);resultPage.requestFocus();
+        panel(resultPage,true);Dialog opened=panel;
+        opened.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        if(searchTask!=null)searchTask.cancel(true);
+        searchTask=searchQueue.submit(()->{
+            List<NexusSearch.Result> rows;
+            try{rows=NexusSearch.reference(query);}catch(Exception unavailable){rows=null;}
+            List<NexusSearch.Result> results=rows;
+            runOnUiThread(()->{
+                if(isFinishing()||isDestroyed()||panel!=opened||!opened.isShowing())return;
+                if(results==null){status.setText("Wikipedia unavailable. Shortcuts still work.");return;}
+                if(results.isEmpty()){status.setText("No Wikipedia matches found.");return;}
+                status.setVisibility(View.GONE);
+                for(NexusSearch.Result item:results)addSearchResult(body,item);
+            });
+        });
+    }
+    private void addSearchResult(LinearLayout list,NexusSearch.Result item){
+        TextView title=action(item.title,17,()->{dismissPanel();navigate(item.url);});
+        title.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);title.setTextColor(accent());
+        list.addView(title);
+        if(item.detail!=null&&!item.detail.isEmpty()){
+            TextView description=label(item.detail,13,muted());description.setPadding(dp(5),0,dp(6),dp(9));
+            list.addView(description);
+        }
     }
     private void open(boolean privateMode,String url){
         if(tabs.size()>=TabSession.MAX_TABS){message("Close a tab first (16 open).");return;}
@@ -987,5 +1055,5 @@ public class Browser extends Activity {
     private void message(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     public void onBackPressed(){back();}
     protected void onPause(){saveSession();super.onPause();}
-    protected void onDestroy(){dismissPanel();for(WebView w:new ArrayList<>(tabs))close(w);super.onDestroy();}
+    protected void onDestroy(){searchQueue.shutdownNow();dismissPanel();for(WebView w:new ArrayList<>(tabs))close(w);super.onDestroy();}
 }
