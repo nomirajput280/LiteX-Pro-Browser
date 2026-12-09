@@ -1,8 +1,8 @@
-name: Nexus Search Android QA
+name: Nexus Android Beta 5 QA
 on:
   workflow_dispatch:
   push:
-    branches: [nexus-search-native]
+    branches: [nexus-public-beta-5]
     paths:
       - 'mobile/Android/**'
       - 'mobile/tests/android_home_smoke.py'
@@ -25,7 +25,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
-      - run: bash gradlew assembleDebug lintRelease
+      - run: bash gradlew assembleDebug bundleRelease lintRelease
         working-directory: mobile/Android
       - run: sha256sum mobile/Android/app/build/outputs/apk/debug/app-debug.apk > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phase: [search, core]
+        phase: [search, core, downloads, noor, updates]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,10 +75,10 @@ jobs:
         with:
           name: Nexus-Android-staged-test-only
       - run: sha256sum -c SHA256SUMS.txt
-      - name: Upload the exact APK that passed both smoke phases
+      - name: Upload the exact APK that passed all smoke phases
         uses: actions/upload-artifact@v4
         with:
-          name: Nexus-Search-tested-candidate
+          name: Nexus-Android-Beta-5-tested-candidate
           path: |
             mobile/Android/app/build/outputs/apk/debug/app-debug.apk
             SHA256SUMS.txt
