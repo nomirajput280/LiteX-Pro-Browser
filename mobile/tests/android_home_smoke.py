@@ -5,7 +5,7 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 
-PACKAGE = "com.rrrtech.nexusgx.browser.debug"
+PACKAGE = os.environ.get("NEXUS_APP_PACKAGE", "com.rrrtech.nexusgx.browser.debug")
 
 def adb(*args):
     return subprocess.check_output(["adb", *args], text=True, timeout=30)

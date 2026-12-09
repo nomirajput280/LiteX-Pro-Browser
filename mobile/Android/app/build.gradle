@@ -1,15 +1,18 @@
 plugins { id 'com.android.application' version '8.10.1' }
+def sideBySide = providers.gradleProperty('nexusSideBySide').map { it == 'true' }.getOrElse(false)
 android {
     namespace 'com.rrrtech.browser'
     compileSdk 35
     buildTypes {
         debug {
-            applicationIdSuffix '.debug'
-            versionNameSuffix '-beta.6-preview'
+            applicationIdSuffix (sideBySide ? '.preview' : '.debug')
+            versionNameSuffix (sideBySide ? '-beta.6-side-by-side' : '-beta.6-preview')
+            if (sideBySide) manifestPlaceholders = [nexusLauncherLabel: 'Nexus GX Pro Preview']
         }
     }
     defaultConfig {
         applicationId 'com.rrrtech.nexusgx.browser'
+        manifestPlaceholders = [nexusLauncherLabel: 'Nexus GX Pro']
         minSdk 29
         targetSdk 35
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"

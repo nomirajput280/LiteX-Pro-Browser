@@ -1,13 +1,13 @@
-name: Nexus Noor360 Shortcut Android QA
+name: Nexus Separate Android Preview QA
 # Candidate checks only: this workflow never publishes an APK.
 on:
   push:
-    branches: [nexus-noor-shortcut-qa]
+    branches: [nexus-side-by-side-android]
     paths: ['mobile/Android/**', 'mobile/tests/**', '.github/workflows/nexus-integrated-android-qa.yml']
 permissions:
   contents: read
 concurrency:
-  group: nexus-noor-shortcut-qa
+  group: nexus-side-by-side-android
   cancel-in-progress: true
 jobs:
   build:
@@ -31,16 +31,24 @@ jobs:
           javac -d /tmp/nexus-tests mobile/Android/app/src/main/java/com/rrrtech/browser/SourceIndex.java mobile/tests/SourceIndexTest.java
           java -cp /tmp/nexus-tests com.rrrtech.browser.SourceIndexTest mobile/Android/app/src/main/assets/nexus-index.tsv
       - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
-      - run: bash gradlew assembleDebug assembleDebugAndroidTest bundleRelease lintRelease
+      - run: bash gradlew -PnexusSideBySide=true assembleDebug assembleDebugAndroidTest lintRelease
         working-directory: mobile/Android
-      - run: sha256sum mobile/Android/app/build/outputs/apk/debug/app-debug.apk > SHA256SUMS.txt
+      - name: Verify signed preview identity and digest
+        run: |
+          apk=mobile/Android/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "$apk" > preview-badging.txt
+          grep -F "package: name='com.rrrtech.nexusgx.browser.preview' versionCode='6'" preview-badging.txt
+          grep -F "application-label:'Nexus GX Pro Preview'" preview-badging.txt
+          sha256sum "$apk" > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Nexus-integrated-Android-no-public-release
+          name: Nexus-side-by-side-Android-test-only
           path: |
             mobile/Android/app/build/outputs/apk/debug/app-debug.apk
             mobile/Android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             SHA256SUMS.txt
+            preview-badging.txt
           if-no-files-found: error
   smoke:
     needs: build
@@ -49,15 +57,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phase: [noor]
+        phase: [noor, owned-index, downloads]
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Nexus-integrated-Android-no-public-release
+          name: Nexus-side-by-side-Android-test-only
       - run: sha256sum -c SHA256SUMS.txt
+      - name: Acquire and verify exact public Beta 5 APK
+        run: |
+          curl --fail --location --silent --show-error --max-time 120 -o public-beta5.apk https://github.com/nomirajput280/LiteX-Pro-Browser/releases/download/nexus-v0.1.0-beta.5/Nexus-GX-Pro-0.1.0-beta.5-Android.apk
+          echo 'f8179dcee190b08e1ed619474772c189fe5745ba5437432c75b47671de402049  public-beta5.apk' | sha256sum -c
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -65,6 +77,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         env:
+          NEXUS_APP_PACKAGE: com.rrrtech.nexusgx.browser.preview
           PHASE: ${{ matrix.phase }}
         with:
           api-level: 35
@@ -72,5 +85,9 @@ jobs:
           arch: x86_64
           disable-animations: true
           script: |
+            adb install public-beta5.apk
             adb install mobile/Android/app/build/outputs/apk/debug/app-debug.apk
+            adb shell pm path com.rrrtech.nexusgx.browser.debug | grep -F 'package:'
+            adb shell pm path com.rrrtech.nexusgx.browser.preview | grep -F 'package:'
+            adb shell dumpsys package com.rrrtech.nexusgx.browser.debug | grep -F 'versionCode=5 '
             bash mobile/tests/run_integrated_smoke.sh
