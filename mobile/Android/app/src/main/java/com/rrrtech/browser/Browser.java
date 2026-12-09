@@ -245,6 +245,9 @@ public class Browser extends Activity {
         android.view.inputmethod.InputMethodManager keyboard=getSystemService(android.view.inputmethod.InputMethodManager.class);
         if(keyboard!=null)keyboard.hideSoftInputFromWindow(address.getWindowToken(),0);
     }
+    private static final String ASSIST_ENDPOINT="search_assist_endpoint";
+    private final java.util.concurrent.ExecutorService assistQueue=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private java.util.concurrent.Future<?> assistTask;
     private SourceIndex ownedSearchIndex;
     private SourceIndex ownedSearchIndex(){
         if(ownedSearchIndex==null)try{
@@ -294,13 +297,17 @@ public class Browser extends Activity {
             body.addView(label("No match in the local Nexus Index yet.",13,muted()));
         }
         LinearLayout webRows=vertical();body.addView(webRows);
+        LinearLayout related=vertical();body.addView(related);
         body.addView(label("Wikipedia references · query sent to Wikipedia",14,muted()));
         TextView status=label("Searching…",14,muted());body.addView(status);
         resultPage.setFocusableInTouchMode(true);resultPage.requestFocus();
         panel(resultPage,true);Dialog opened=panel;
         opened.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         if(webSearchTask!=null)webSearchTask.cancel(true);
-        if(!privateSearch)offerWebSearch(webRows,query,opened);
+        if(!privateSearch){
+            offerWebSearch(webRows,query,opened);
+            offerSearchAssist(related,query,opened);
+        }
         if(searchTask!=null)searchTask.cancel(true);
         searchTask=searchQueue.submit(()->{
             List<NexusSearch.Result> rows;
@@ -313,6 +320,51 @@ public class Browser extends Activity {
                 status.setVisibility(View.GONE);
                 for(NexusSearch.Result item:results)addSearchResult(body,item);
             });
+        });
+    }
+    private void offerSearchAssist(LinearLayout rows,String query,Dialog opened){
+        if(assistTask!=null)assistTask.cancel(true);
+        java.net.URI target=SearchAssist.endpoint(getPreferences(0).getString(ASSIST_ENDPOINT,""));
+        if(target==null)return;
+        rows.addView(action("Try related search terms",14,()->{
+            if(panel!=opened||!opened.isShowing()||profiles.containsKey(active))return;
+            new AlertDialog.Builder(this).setTitle("Ask for related search terms?")
+                .setMessage("Only your current query goes to AI Markaz. No history, bookmarks or account details are sent by this feature. Normal Nexus results stay the same.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Ask for suggestions",(d,i)->{
+                    if(panel!=opened||!opened.isShowing()||profiles.containsKey(active))return;
+                    rows.removeAllViews();TextView wait=label("Finding related search terms…",14,muted());rows.addView(wait);
+                    if(assistTask!=null)assistTask.cancel(true);
+                    assistTask=assistQueue.submit(()->{
+                        List<String> suggestions;
+                        try{suggestions=SearchAssist.related(target,query);}catch(Exception failure){suggestions=Collections.emptyList();}
+                        List<String> ready=suggestions;
+                        runOnUiThread(()->{
+                            if(isFinishing()||isDestroyed()||panel!=opened||!opened.isShowing()||wait.getParent()!=rows)return;
+                            if(ready.isEmpty()){
+                                rows.removeAllViews();rows.addView(label("No suggestions right now. Nexus search still works.",13,muted()));
+                                offerSearchAssist(rows,query,opened);return;
+                            }
+                            rows.removeAllViews();rows.addView(label("Related terms · suggestions, not results",14,muted()));
+                            for(String s:ready)rows.addView(action(s,14,()->nexusResults(s)));
+                        });
+                    });
+                }).show();
+        }));
+    }
+    private void configureSearchAssist(){
+        if(profiles.containsKey(active)){message("Search suggestions are unavailable in private tabs.");return;}
+        EditText input=newEdit("https://search.aimarkaz.xyz/assist");
+        input.setText(getPreferences(0).getString(ASSIST_ENDPOINT,""));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Search suggestions setup")
+            .setMessage("Optional. Enter the verified AI Markaz HTTPS /assist endpoint. Nothing is sent automatically.")
+            .setView(input).setNegativeButton("Cancel",null).setNeutralButton("Disable",(d,i)->{
+                getPreferences(0).edit().remove(ASSIST_ENDPOINT).apply();
+                if(assistTask!=null)assistTask.cancel(true);
+            }).setPositiveButton("Save endpoint",null).create();
+        dialog.show();dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+            java.net.URI target=SearchAssist.endpoint(input.getText().toString().trim());
+            if(target==null){input.setError("Use a verified aimarkaz.xyz HTTPS /assist address.");return;}
+            getPreferences(0).edit().putString(ASSIST_ENDPOINT,target.toString()).apply();dialog.dismiss();
         });
     }
     private void offerWebSearch(LinearLayout rows,String query,Dialog opened){
@@ -951,6 +1003,7 @@ public class Browser extends Activity {
         setting(rows,"Notification settings",()->systemSettings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
         setting(rows,"Search settings · "+ENGINES[engineIndex()],()->{dismissPanel();chooseEngine();});
         setting(rows,"Web search provider",()->{dismissPanel();configureWebSearch();});
+        if(!profiles.containsKey(active))setting(rows,"Search suggestions",()->{dismissPanel();configureSearchAssist();});
         setting(rows,"Themes",this::themes);
         setting(rows,"Page text size · "+pageTextSize()+"%",()->{dismissPanel();choosePageText();});
         setting(rows,"Read later",()->{dismissPanel();readingList();});
@@ -1517,5 +1570,5 @@ public class Browser extends Activity {
     public void onBackPressed(){back();}
     @Override protected void onResume(){super.onResume();if(playUpdates!=null)playUpdates.resume();}
     @Override protected void onPause(){if(offlinePlayer!=null&&offlinePlayer.isPlaying())offlinePlayer.pause();if(playUpdates!=null)playUpdates.pause();saveSession();super.onPause();}
-    protected void onDestroy(){bookmarkIo.shutdownNow();if(playUpdates!=null)playUpdates.close();searchQueue.shutdownNow();webSearchQueue.shutdownNow();dismissPanel();for(WebView w:new ArrayList<>(tabs))close(w);super.onDestroy();}
+    protected void onDestroy(){bookmarkIo.shutdownNow();if(playUpdates!=null)playUpdates.close();searchQueue.shutdownNow();webSearchQueue.shutdownNow();assistQueue.shutdownNow();dismissPanel();for(WebView w:new ArrayList<>(tabs))close(w);super.onDestroy();}
 }
