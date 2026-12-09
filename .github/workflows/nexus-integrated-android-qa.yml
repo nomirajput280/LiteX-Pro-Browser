@@ -1,4 +1,4 @@
-name: Nexus integrated Android upgrade QA
+name: Nexus Android Upgrade Candidate QA
 on:
   push:
     branches: [nexus-android-upgrade-candidate]
