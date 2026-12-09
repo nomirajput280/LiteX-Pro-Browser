@@ -373,6 +373,8 @@ public class Browser extends Activity {
         saveSession();
     }
     private void close(WebView w){
+        String previousGroup=tabGroups.remove(w);
+        if(previousGroup!=null&&!tabGroups.containsValue(previousGroup))groupColors.remove(previousGroup);
         desktopTabs.remove(w);
         overviewScale.remove(w);
         pendingTabs.remove(w);
@@ -443,6 +445,70 @@ public class Browser extends Activity {
         else if(wasActive)show(tabs.get(tabs.size()-1));
         else {count.setText((profiles.containsKey(active)?"P ":"")+tabs.size());updateNavigation();saveSession();}
     }
+    // Groups are session-local and never retain incognito tabs.
+    private final Map<WebView,String> tabGroups=new HashMap<>();
+    private final Map<String,Integer> groupColors=new LinkedHashMap<>();
+    private static final String[] GROUP_COLORS={"Teal","Amber","Blue","Violet"};
+    private static final int[] GROUP_RGB={0xff008577,0xff9a5500,0xff315fc4,0xff793cc0};
+    private void editTabGroup(WebView tab){
+        if(!tabs.contains(tab)||profiles.containsKey(tab))return;
+        List<String> names=new ArrayList<>(groupColors.keySet());
+        List<String> rows=new ArrayList<>(names);
+        final int newIndex=rows.size();
+        rows.add("New group");
+        final int removeIndex=rows.size();
+        if(tabGroups.containsKey(tab))rows.add("Remove from group");
+        new AlertDialog.Builder(this).setTitle("Tab group")
+            .setItems(rows.toArray(new String[0]),(d,i)->{
+                if(i==newIndex){createTabGroup(tab);return;}
+                if(i==removeIndex) assignTabGroup(tab,null,0);
+                else assignTabGroup(tab,names.get(i),groupColors.getOrDefault(names.get(i),0));
+            }).setNegativeButton("Cancel",null).show();
+    }
+    private void createTabGroup(WebView tab){
+        EditText name=newEdit("Group name");
+        name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(24)});
+        new AlertDialog.Builder(this).setTitle("Name the group").setView(name)
+            .setNegativeButton("Cancel",null).setPositiveButton("Choose color",(d,i)->{
+                String group=name.getText().toString().trim();
+                if(group.isEmpty()){message("Enter a group name first.");return;}
+                if(groupColors.containsKey(group)){assignTabGroup(tab,group,groupColors.get(group));return;}
+                new AlertDialog.Builder(this).setTitle("Group color").setItems(GROUP_COLORS,(p,color)->assignTabGroup(tab,group,color))
+                    .setNegativeButton("Cancel",null).show();
+            }).show();
+    }
+    private void assignTabGroup(WebView tab,String group,int color){
+        if(!tabs.contains(tab)||profiles.containsKey(tab))return;
+        String old=tabGroups.remove(tab);
+        if(group!=null){tabGroups.put(tab,group);groupColors.putIfAbsent(group,color);}
+        if(old!=null&&!tabGroups.containsValue(old))groupColors.remove(old);
+        tabPanel(false);
+    }
+    private void groupsPanel(){
+        List<String> groups=new ArrayList<>(groupColors.keySet());
+        if(groups.isEmpty()){message("Hold a normal tab title to start a group.");return;}
+        new AlertDialog.Builder(this).setTitle("Tab groups").setItems(groups.toArray(new String[0]),(d,i)->{
+            String group=groups.get(i);
+            List<WebView> members=new ArrayList<>();
+            for(WebView tab:tabs)if(group.equals(tabGroups.get(tab)))members.add(tab);
+            String[] names=new String[members.size()];for(int j=0;j<names.length;j++)names[j]=tabTitle(members.get(j));
+            new AlertDialog.Builder(this).setTitle(group).setItems(names,(dialog,j)->{
+                WebView tab=members.get(j);if(tabs.contains(tab)){dismissPanel();show(tab);}
+            }).setNegativeButton("Close",null).show();
+        }).setNegativeButton("Close",null).show();
+    }
+    private void groupLabel(TextView view,WebView tab,boolean privateView){
+        if(privateView)return;
+        view.setOnLongClickListener(v->{editTabGroup(tab);return true;});
+        String group=tabGroups.get(tab);
+        if(group!=null){
+            view.setText(group+" · "+tabTitle(tab));
+            int color=groupColors.getOrDefault(group,0);
+            android.text.SpannableString label=new android.text.SpannableString(view.getText());
+            label.setSpan(new android.text.style.ForegroundColorSpan(night?0xffb6dcff:GROUP_RGB[color]),0,group.length(),0);
+            view.setText(label);
+        }
+    }
     private void chooseTab(){tabPanel(profiles.containsKey(active));}
     private void tabPanel(boolean privateView){
         LinearLayout content=vertical();content.setBackgroundColor(paper());content.setPadding(dp(16),dp(8),dp(16),dp(10));
@@ -451,6 +517,11 @@ public class Browser extends Activity {
             TextView tab=action(mode?"Incognito":"Normal",18,()->tabPanel(mode));
             if(mode==privateView){tab.setTextColor(accent());tab.setTypeface(null,Typeface.BOLD);}
             toggle.addView(tab,new LinearLayout.LayoutParams(0,dp(54),1));
+        }
+        if(!privateView){
+            TextView groupControl=action("Tab groups",15,this::groupsPanel);
+            groupControl.setContentDescription("Tab groups");content.addView(groupControl,new LinearLayout.LayoutParams(-1,dp(46)));
+            if(groupColors.isEmpty())content.addView(label("Hold a tab title to group it. Groups stay in this session.",12,muted()));
         }
         ScrollView scroll=new ScrollView(this);content.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout rows=vertical();scroll.addView(rows);
@@ -463,6 +534,7 @@ public class Browser extends Activity {
                     LinearLayout card=vertical();card.setBackground(shape(tint(),14));
                     LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,dp(124),1);size.setMargins(dp(4),dp(4),dp(4),dp(4));grid.addView(card,size);
                     TextView name=action(tabTitle(tab),15,()->{dismissPanel();show(tab);});name.setMaxLines(2);name.setEllipsize(TextUtils.TruncateAt.END);
+                    groupLabel(name,tab,privateView);
                     card.addView(name,new LinearLayout.LayoutParams(-1,0,1));
                     TextView x=action("×",20,()->{redrawAfterClose(tab);tabPanel(privateView);});x.setContentDescription("Close "+tabTitle(tab));card.addView(x,new LinearLayout.LayoutParams(-1,dp(48)));
                 }
@@ -472,6 +544,7 @@ public class Browser extends Activity {
             LinearLayout row=new LinearLayout(this);row.setBackground(shape(tint(),14));
             LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(-1,dp(57));size.bottomMargin=dp(7);rows.addView(row,size);
             TextView name=action(tabTitle(w),15,()->{dismissPanel();show(w);});name.setGravity(Gravity.CENTER_VERTICAL);name.setSingleLine(true);name.setEllipsize(TextUtils.TruncateAt.END);
+            groupLabel(name,w,privateView);
             name.setPadding(dp(13),0,0,0);row.addView(name,new LinearLayout.LayoutParams(0,-1,1));
             TextView x=action("×",24,()->{redrawAfterClose(w);tabPanel(privateView);});x.setContentDescription("Close "+tabTitle(w));row.addView(x,new LinearLayout.LayoutParams(dp(51),-1));
         }
@@ -744,12 +817,22 @@ public class Browser extends Activity {
           })
           .addOnFailureListener(this,error->message("QR scanner unavailable. Check Google Play services and try again."));
     }
+    private void privacyCheck(){
+        boolean activePage=active!=null;
+        String isolated=activePage&&profiles.containsKey(active)?"Incognito tab uses a temporary WebView profile.":"Normal tab may keep browsing data on this device.";
+        new AlertDialog.Builder(this).setTitle("Nexus privacy check")
+            .setMessage("Nexus uses HTTPS for web pages and blocks mixed HTTP content. Android WebView Safe Browsing is requested.\n\n"
+                +isolated+"\n\nThis screen does not scan sites, passwords or permissions. Android app settings show device permissions.")
+            .setNeutralButton("App permissions",(d,i)->systemSettings(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))))
+            .setNegativeButton("Close",null).setPositiveButton("Clear saved history",(d,i)->clearHistory()).show();
+    }
     private void settingsPanel(){
         LinearLayout content=vertical();content.setBackgroundColor(paper());content.setPadding(dp(16),dp(8),dp(16),dp(10));
         content.addView(action("‹     Settings",21,this::dismissPanel));ScrollView sc=new ScrollView(this);content.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout rows=vertical();sc.addView(rows);
         setting(rows,"Check for updates",()->{dismissPanel();playUpdates.check(true);});
         if(!profiles.containsKey(active))setting(rows,"Bookmark backup / restore",()->{dismissPanel();bookmarkBackupPanel();});
+        setting(rows,"Privacy check",()->{dismissPanel();privacyCheck();});
         setting(rows,"Set as default browser",this::defaultBrowser);
         setting(rows,"VPN settings",this::vpnSettings);
         setting(rows,blockImages?"Speed mode · On":"Speed mode · Off",()->{toggleImages();settingsPanel();});
