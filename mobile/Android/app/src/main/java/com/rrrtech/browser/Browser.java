@@ -989,8 +989,7 @@ public class Browser extends Activity {
     }
     private void message(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     public void onBackPressed(){back();}
-    protected void onPause(){saveSession();super.onPause();}
     @Override protected void onResume(){super.onResume();if(playUpdates!=null)playUpdates.resume();}
-    @Override protected void onPause(){if(playUpdates!=null)playUpdates.pause();super.onPause();}
+    @Override protected void onPause(){if(playUpdates!=null)playUpdates.pause();saveSession();super.onPause();}
     protected void onDestroy(){if(playUpdates!=null)playUpdates.close();dismissPanel();for(WebView w:new ArrayList<>(tabs))close(w);super.onDestroy();}
 }
