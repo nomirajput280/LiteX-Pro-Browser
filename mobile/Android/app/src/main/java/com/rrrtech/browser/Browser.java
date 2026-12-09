@@ -59,6 +59,9 @@ public class Browser extends Activity {
     private ProgressBar progress;
     private WebView active;
     private boolean blockImages;
+    private static final String TRACKER_BLOCKING = "tracker_blocking";
+    private volatile boolean blockTrackers;
+    private final Map<WebView,TrackerBlocker.Tab> trackerTabs = new HashMap<>();
     private static final String[] ENGINES = {"Google", "Bing", "DuckDuckGo", "Brave", "Yahoo", "Ecosia", "Yandex", "Nexus"};
     private static final String[] SEARCH = {"https://www.google.com/search?q=", "https://www.bing.com/search?q=", "https://duckduckgo.com/?q=", "https://search.brave.com/search?q=", "https://search.yahoo.com/search?p=", "https://www.ecosia.org/search?q=", "https://yandex.com/search/?text="};
     private static final String[] SITES = {"Google", "YouTube", "AI Markaz", "Noor360 Pro", "Facebook", "Instagram", "TikTok", "X", "Reddit", "Wikipedia", "ChatGPT", "Perplexity", "Amazon"};
@@ -75,6 +78,7 @@ public class Browser extends Activity {
         super.onCreate(state);
         playUpdates = new PlayUpdates(this, () -> open(false,"https://github.com/nomirajput280/LiteX-Pro-Browser/releases"));
         blockImages = getPreferences(0).getBoolean("lite", false);
+        blockTrackers = getPreferences(0).getBoolean(TRACKER_BLOCKING, false);
         night = getPreferences(0).getBoolean("night", false);
         root = vertical();
         root.setOnApplyWindowInsetsListener((v,i)->{
@@ -309,9 +313,24 @@ public class Browser extends Activity {
         settings.setTextZoom(pageTextSize());
         w.setInitialScale(0);
         settings.setBlockNetworkImage(blockImages);
+        TrackerBlocker.Tab trackerTab = new TrackerBlocker.Tab();
+        trackerTabs.put(w, trackerTab);
         w.setWebViewClient(new WebViewClient(){
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                if (request.isForMainFrame()) {
+                    // Never replace or block a top-level page.
+                    trackerTab.topHost = "https".equalsIgnoreCase(uri.getScheme()) ? TrackerBlocker.host(uri.getHost()) : "";
+                    return null;
+                }
+                if (!TrackerBlocker.blocks(blockTrackers, trackerTab, uri.getScheme(), uri.getHost(), request.getMethod()))
+                    return null;
+                return new WebResourceResponse("text/plain", "UTF-8", 204, "No Content",
+                        Collections.singletonMap("Cache-Control", "no-store"), new java.io.ByteArrayInputStream(new byte[0]));
+            }
             public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return !https(r.getUrl().toString());}
             public void onPageStarted(WebView v,String url,Bitmap icon){
+                trackerTab.topHost = https(url) ? TrackerBlocker.host(Uri.parse(url).getHost()) : "";
                 overviewScale.remove(v);
                 if(v==active&&!homeTabs.contains(v))address.setText(url);
             }
@@ -373,6 +392,7 @@ public class Browser extends Activity {
         saveSession();
     }
     private void close(WebView w){
+        trackerTabs.remove(w);
         desktopTabs.remove(w);
         overviewScale.remove(w);
         pendingTabs.remove(w);
@@ -540,8 +560,8 @@ public class Browser extends Activity {
         tile(next,"□","Incognito",ACCENTS[3],()->{dismissPanel();open(true,null);});
         tile(next,"↗","Share",ACCENTS[4],()->{dismissPanel();sharePage();});
         LinearLayout footer=new LinearLayout(this);card.addView(footer);
-        for(String key:new String[]{"Settings","New tab","Close tab"}){
-            TextView b=action(key,14,()->{if(key.equals("Settings"))settingsPanel();else {dismissPanel();if(key.equals("New tab"))open(false,null);else if(active!=null)redrawAfterClose(active);}});
+        for(String key:new String[]{"Privacy shield","Settings","New tab","Close tab"}){
+            TextView b=action(key,14,()->{if(key.equals("Settings"))settingsPanel();else if(key.equals("Privacy shield")){dismissPanel();privacyShield();}else {dismissPanel();if(key.equals("New tab"))open(false,null);else if(active!=null)redrawAfterClose(active);}});
             footer.addView(b,new LinearLayout.LayoutParams(0,dp(51),1));
         }
     }
@@ -691,6 +711,7 @@ public class Browser extends Activity {
         setting(rows,"Check for updates",()->{dismissPanel();playUpdates.check(true);});
         setting(rows,"Set as default browser",this::defaultBrowser);
         setting(rows,"VPN settings",this::vpnSettings);
+        setting(rows,blockTrackers?"Privacy shield · On":"Privacy shield · Off",()->{dismissPanel();privacyShield();});
         setting(rows,blockImages?"Speed mode · On":"Speed mode · Off",()->{toggleImages();settingsPanel();});
         setting(rows,getPreferences(0).getBoolean(RESTORE,false)?"Restore tabs · On":"Restore tabs · Off",()->{dismissPanel();toggleSessionRestore();});
         setting(rows,"Downloads",this::downloads);
@@ -716,6 +737,30 @@ public class Browser extends Activity {
         systemSettings(manager.createRequestRoleIntent(RoleManager.ROLE_BROWSER));
     }
     private void systemSettings(Intent intent){try{startActivity(intent);}catch(ActivityNotFoundException e){message("This setting is unavailable on your device.");}}
+    private void privacyShield(){
+        WebView origin = webPage() ? active : null;
+        TrackerBlocker.Tab tab = origin == null ? null : trackerTabs.get(origin);
+        String host = tab == null ? "" : TrackerBlocker.host(Uri.parse(origin.getUrl()).getHost());
+        boolean paused = tab != null && tab.paused(host);
+        String state = !blockTrackers ? "Off" : paused ? "Paused on this site in this tab" : "On";
+        AlertDialog.Builder shield = new AlertDialog.Builder(this).setTitle("Privacy shield · " + state)
+            .setMessage("Blocks some third-party tracker requests in Nexus pages using a small offline list. "
+                + "It does not block every tracker, cover other apps or act as a VPN."
+                + (blockTrackers && !host.isEmpty() ? "\n\nIf " + host
+                    + " stops working, pause the shield for this site in this tab. This exception ends when the tab closes." : ""))
+            .setNegativeButton("Close", null)
+            .setPositiveButton(blockTrackers ? "Turn off" : "Turn on", (d,i)->{
+                blockTrackers = !blockTrackers;
+                getPreferences(0).edit().putBoolean(TRACKER_BLOCKING,blockTrackers).apply();
+                if (origin != null && origin == active && webPage()) origin.reload();
+            });
+        if (blockTrackers && !host.isEmpty()) shield.setNeutralButton(paused ? "Resume here" : "Pause here", (d,i)->{
+            if (origin != active || !webPage() || !host.equals(TrackerBlocker.host(Uri.parse(origin.getUrl()).getHost()))) return;
+            if (paused) tab.resume(host); else tab.pause(host);
+            origin.reload();
+        });
+        shield.show();
+    }
     private void vpnSettings(){
         new AlertDialog.Builder(this).setTitle("Android VPN settings")
             .setMessage("Nexus does not operate a VPN or route your traffic. You can manage a VPN you already use in Android Settings.")
