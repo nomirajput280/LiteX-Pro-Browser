@@ -9,10 +9,13 @@ on:
       - '.github/workflows/nexus-android-candidate.yml'
 permissions:
   contents: read
+concurrency:
+  group: nexus-candidate-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  android:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,6 +27,31 @@ jobs:
       - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
       - run: bash gradlew assembleDebug lintRelease
         working-directory: mobile/Android
+      - run: sha256sum mobile/Android/app/build/outputs/apk/debug/app-debug.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nexus-Android-staged-test-only
+          path: |
+            mobile/Android/app/build/outputs/apk/debug/app-debug.apk
+            SHA256SUMS.txt
+          retention-days: 3
+          if-no-files-found: error
+  smoke:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        phase: [downloads, core]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Nexus-Android-staged-test-only
+      - run: sha256sum -c SHA256SUMS.txt
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -37,12 +65,21 @@ jobs:
           disable-animations: true
           script: |
             adb install mobile/Android/app/build/outputs/apk/debug/app-debug.apk
-            python3 -c 'exec("import pathlib\nimport runpy\nimport subprocess\nimport time\n\ntest = runpy.run_path(\"mobile/tests/android_home_smoke.py\")\nnode, adb = test[\"node\"], test[\"adb\"]\nout = pathlib.Path(\"nexus-preview\")\nout.mkdir(exist_ok=True)\n\ndef capture(name):\n    time.sleep(0.5)\n    data = subprocess.check_output([\"adb\", \"exec-out\", \"screencap\", \"-p\"])\n    assert data.startswith(bytes.fromhex(\"89504e470d0a1a0a\")), name\n    (out / (name + \".png\")).write_bytes(data)\n\ndef back():\n    adb(\"shell\", \"input\", \"keyevent\", \"4\")\n\ndef menu():\n    node(\"content-desc\", \"Browser menu\", tap=True)\n\ncapture(\"01-home\")\nnode(\"content-desc\", \"Search engine: Google\", tap=True)\nnode(\"text\", \"DuckDuckGo\")\ncapture(\"02-search-engines\")\nback()\nmenu()\nnode(\"content-desc\", \"More tools\")\ncapture(\"03-browser-menu\")\nnode(\"content-desc\", \"More tools\", tap=True)\nnode(\"content-desc\", \"Reader mode\")\ncapture(\"04-more-tools\")\nnode(\"text\", \"Cancel\", tap=True)\nnode(\"content-desc\", \"Tabs\", tap=True)\nnode(\"text\", \"Grid\", tap=True)\nnode(\"text\", \"List\")\ncapture(\"05-tab-grid\")\nnode(\"text\", \"Incognito\", tap=True)\nnode(\"text\", \"No incognito tabs\")\ncapture(\"06-incognito-tab-manager\")\nnode(\"text\", \"Back\", tap=True)\nmenu()\nnode(\"text\", \"Settings\", tap=True)\nnode(\"text\", \"Speed mode · Off   ›\")\ncapture(\"07-settings\")\nback()\nmenu()\nnode(\"content-desc\", \"Downloads\", tap=True)\nnode(\"text\", \"Android Downloads\")\ncapture(\"08-download-center\")\nback()\nmenu()\nnode(\"content-desc\", \"Night\", tap=True)\nnode(\"text\", \"Nexus GX Pro\")\ncapture(\"09-night-home\")")'
-      - name: Upload Android preview and test candidate
+            NEXUS_SMOKE_PHASE=${{ matrix.phase }} python3 -u mobile/tests/android_home_smoke.py
+  candidate:
+    needs: smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Nexus-Android-staged-test-only
+      - run: sha256sum -c SHA256SUMS.txt
+      - name: Upload the exact APK that passed both smoke phases
         uses: actions/upload-artifact@v4
         with:
           name: Nexus-Android-tested-candidate
           path: |
             mobile/Android/app/build/outputs/apk/debug/app-debug.apk
-            nexus-preview/*.png
+            SHA256SUMS.txt
           if-no-files-found: error
