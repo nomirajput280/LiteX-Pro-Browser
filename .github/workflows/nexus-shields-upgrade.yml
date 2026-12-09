@@ -1,0 +1,27 @@
+name: Nexus shield privacy upgrade QA
+on:
+  push:
+    branches: [nexus-shields-upgrade]
+    paths: ['mobile/Android/**', 'mobile/tests/**', '.github/workflows/nexus-shields-upgrade.yml']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+      - run: |
+          d=mobile/Android/app/src/main/java/com/rrrtech/browser
+          javac -d /tmp/nexus "$d/TrackerBlocker.java" "$d/PrivacyLinks.java" mobile/tests/TrackerBlockerTest.java mobile/tests/PrivacyLinksTest.java
+          java -cp /tmp/nexus com.rrrtech.browser.TrackerBlockerTest
+          java -cp /tmp/nexus com.rrrtech.browser.PrivacyLinksTest
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
+      - run: bash gradlew assembleDebug lintRelease
+        working-directory: mobile/Android
