@@ -1,0 +1,63 @@
+name: Publish Nexus Android public beta 4
+on:
+  push:
+    branches: [nexus-android-native-home]
+    paths: ['.github/workflows/nexus-publish-beta-4.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency: nexus-public-beta-4
+jobs:
+  publish:
+    if: github.repository == 'nomirajput280/LiteX-Pro-Browser'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify the exact emulator-tested APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16225405308/zip" > candidate.zip
+          echo '06bd185161873f567deb987e8f2215e3775f0b07436b6a8351bc744aa54c0508  candidate.zip' | sha256sum --check
+          apk=Nexus-GX-Pro-0.1.0-beta.4-Android.apk
+          unzip -p candidate.zip mobile/Android/app/build/outputs/apk/debug/app-debug.apk > "$apk"
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          if [[ ! -x "$sdk/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"
+          fi
+          "$sdk/apksigner" verify --min-sdk-version 29 "$apk"
+          "$sdk/aapt" dump badging "$apk" > badging.txt
+          grep -F "name='com.rrrtech.nexusgx.browser.debug' versionCode='1' versionName='0.1.0-home-preview'" badging.txt
+          grep -Fx "sdkVersion:'29'" badging.txt
+          grep -F "launchable-activity: name='com.rrrtech.browser.Browser'" badging.txt
+          grep -E "^application: .*icon='[^']+'" badging.txt
+          "$sdk/aapt" dump resources "$apk" > resources.txt
+          grep -F 'drawable/ic_nexus_launcher' resources.txt
+          sha256sum "$apk" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Publish only the Android testing prerelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<'NOTES'
+          Android 10 or later. This is a public testing prerelease, not a stable or Play Store release. The debug-signed APK uses the separate `com.rrrtech.nexusgx.browser.debug` package. Earlier betas may not accept an in-place update if testing keys differ. Do not uninstall an earlier beta without backing up anything you need.
+
+          Nexus GX Pro now includes its own Android launcher icon. Download the APK and install it, then look for Nexus GX Pro in the app drawer. Android may not place an icon on the home screen automatically.
+
+          Web text defaults to 110% without changing mobile page fitting. Menu > More tools > Page text lets you switch to 100% Original or choose another size. Previously selected text sizes are preserved.
+
+          This exact APK passed Android emulator checks for the 110% default, explicitly selecting 100%, HTTPS browsing, Fit page, Read later, Home, tabs and menus. APK launcher entry and custom icon checks are required before publication. Windows and iOS are unchanged.
+          NOTES
+          tag=nexus-v0.1.0-beta.4
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to replace it."
+            exit 1
+          fi
+          gh release create "$tag" \
+            Nexus-GX-Pro-0.1.0-beta.4-Android.apk SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --target 0b5a347cf68580eb5e7ddebde995b105b903a0ff \
+            --title 'Nexus GX Pro 0.1.0 - Android public beta 4' \
+            --prerelease --latest=false --notes-file release-notes.md

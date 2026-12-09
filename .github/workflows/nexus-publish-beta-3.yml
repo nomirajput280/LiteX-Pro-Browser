@@ -1,0 +1,57 @@
+name: Publish Nexus Android public beta 3
+on:
+  push:
+    branches: [nexus-android-native-home]
+    paths: ['.github/workflows/nexus-publish-beta-3.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency: nexus-public-beta-3
+jobs:
+  publish:
+    if: github.repository == 'nomirajput280/LiteX-Pro-Browser'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify the exact emulator-tested APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16223470561/zip" > candidate.zip
+          echo '9e49296e97da8a1e643158fed0427012cb66242e3f521342b6c9d3ec289d54f6  candidate.zip' | sha256sum --check
+          apk=Nexus-GX-Pro-0.1.0-beta.3-Android.apk
+          unzip -p candidate.zip mobile/Android/app/build/outputs/apk/debug/app-debug.apk > "$apk"
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          if [[ ! -x "$sdk/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"
+          fi
+          "$sdk/apksigner" verify --min-sdk-version 29 "$apk"
+          "$sdk/aapt" dump badging "$apk" > badging.txt
+          grep -F "name='com.rrrtech.nexusgx.browser.debug' versionCode='1' versionName='0.1.0-home-preview'" badging.txt
+          grep -Fx "sdkVersion:'29'" badging.txt
+          sha256sum "$apk" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Publish only the Android testing prerelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<'NOTES'
+          Android 10 or later. This is a public **testing beta**, not a stable release. The APK is debug-signed and uses the separate `com.rrrtech.nexusgx.browser.debug` application ID. An earlier beta may not accept an in-place update if the test signing certificates differ. Do not uninstall without backing up anything you need.
+
+          When a page looks too large, open Menu > More tools > Fit page to restore the default view. Page text defaults to 100% and can be set to 80–150%. Read later stores explicitly saved pages locally and does not save from incognito.
+
+          The exact APK passed Android 35 emulator checks for Home, tabs, the tools menu, an HTTPS test page, Fit page, saved text-size selection, and saving and removing a Read later item. Results can vary by page and device. Physical-device confirmation for the reported website and stable signing are still pending. Windows and iOS are unchanged. Verify the APK with SHA256SUMS.txt.
+          NOTES
+          tag=nexus-v0.1.0-beta.3
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to replace it."
+            exit 1
+          fi
+          gh release create "$tag" \
+            Nexus-GX-Pro-0.1.0-beta.3-Android.apk SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --target 237ab3929523e600172fdb3cc5a4841ab20c39de \
+            --title 'Nexus GX Pro 0.1.0 - Android public beta 3' \
+            --prerelease --latest=false --notes-file release-notes.md
