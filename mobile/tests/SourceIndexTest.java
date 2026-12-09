@@ -10,6 +10,13 @@ public final class SourceIndexTest {
         require(i.search(q).get(0).url.endsWith("/92-bolum"));
         require(i.search("سلطان محمد فاتح قسط 92").get(0).url.endsWith("/92-bolum"));
         require(i.search("Sultan Muhammad Fateh episode 123").stream().noneMatch(p->p.url.endsWith("/92-bolum")));
+        require(i.search("سلطان محمد فاتح قسط ۹۲").get(0).url.endsWith("/92-bolum"));
+        require(i.search("Sultan Muhammad Fateh season 5 episode 92").stream().noneMatch(p->p.url.endsWith("/92-bolum")));
+        require(i.search("Gutenberg free books").get(0).url.equals("https://www.gutenberg.org/"));
+        require(i.search("Quran Urdu translation").get(0).url.equals("https://noor360.pro/"));
+        require(i.search("VOA Urdu news").get(0).url.equals("https://www.urduvoa.com/"));
+        require(i.search("copyright free music").get(0).url.startsWith("https://commons.wikimedia.org/"));
+        require(i.search("92").isEmpty());
         require(i.search("Radio Pakistan audio").get(0).title.equals("Radio Pakistan"));
         require(i.search("uniqueunknownqgx390").isEmpty());
         require(i.search("the a and download").isEmpty());

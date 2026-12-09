@@ -279,13 +279,16 @@ public class Browser extends Activity {
         LinearLayout body=vertical();scroll.addView(body);
         String needle=query.toLowerCase(Locale.ROOT);
         boolean found=false;
+        Set<String> shownUrls=new HashSet<>();
         for(int k=0;k<SITES.length;k++){
             if(SITES[k].toLowerCase(Locale.ROOT).contains(needle)||URLS[k].toLowerCase(Locale.ROOT).contains(needle)){
                 if(!found){body.addView(label("Nexus shortcuts",15,muted()));found=true;}
+                shownUrls.add(URLS[k]);
                 addSearchResult(body,new NexusSearch.Result(SITES[k],Uri.parse(URLS[k]).getHost(),URLS[k]));
             }
         }
         List<SourceIndex.Page> directory=ownedSearchIndex().search(query);
+        directory.removeIf(item->shownUrls.contains(item.url));
         if(!directory.isEmpty()){
             body.addView(label("Nexus Index · official sources",16,muted()));
             for(SourceIndex.Page item:directory)
@@ -294,21 +297,31 @@ public class Browser extends Activity {
             body.addView(label("No match in the local Nexus Index yet.",13,muted()));
         }
         LinearLayout webRows=vertical();body.addView(webRows);
-        body.addView(label("Wikipedia references · query sent to Wikipedia",14,muted()));
-        TextView status=label("Searching…",14,muted());body.addView(status);
+        LinearLayout referenceRows=vertical();body.addView(referenceRows);
         resultPage.setFocusableInTouchMode(true);resultPage.requestFocus();
         panel(resultPage,true);Dialog opened=panel;
         opened.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         if(webSearchTask!=null)webSearchTask.cancel(true);
         if(!privateSearch)offerWebSearch(webRows,query,opened);
         if(searchTask!=null)searchTask.cancel(true);
+        if(!privateSearch){
+            if(!found&&directory.isEmpty())searchWikipedia(referenceRows,query,opened);
+            else referenceRows.addView(action("Search Wikipedia references",14,()->searchWikipedia(referenceRows,query,opened)));
+        }else referenceRows.addView(label("Private tabs use local Nexus results only.",13,muted()));
+    }
+    private void searchWikipedia(LinearLayout body,String query,Dialog opened){
+        if(panel!=opened||!opened.isShowing())return;
+        if(searchTask!=null)searchTask.cancel(true);
+        body.removeAllViews();
+        body.addView(label("Wikipedia references · query sent to Wikipedia",14,muted()));
+        TextView status=label("Searching…",14,muted());body.addView(status);
         searchTask=searchQueue.submit(()->{
             List<NexusSearch.Result> rows;
             try{rows=NexusSearch.reference(query);}catch(Exception unavailable){rows=null;}
             List<NexusSearch.Result> results=rows;
             runOnUiThread(()->{
                 if(isFinishing()||isDestroyed()||panel!=opened||!opened.isShowing())return;
-                if(results==null){status.setText("Wikipedia unavailable. Shortcuts still work.");return;}
+                if(results==null){status.setText("Wikipedia unavailable. Local Nexus results still work.");return;}
                 if(results.isEmpty()){status.setText("No Wikipedia matches found.");return;}
                 status.setVisibility(View.GONE);
                 for(NexusSearch.Result item:results)addSearchResult(body,item);

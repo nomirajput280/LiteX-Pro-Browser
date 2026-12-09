@@ -1,12 +1,12 @@
-name: Nexus Owned Search Android QA
+name: Nexus Search and Download Android QA
 on:
   push:
-    branches: [nexus-owned-search-index]
+    branches: [nexus-search-media-qa]
     paths: ['mobile/Android/**', 'mobile/tests/**', '.github/workflows/nexus-integrated-android-qa.yml']
 permissions:
   contents: read
 concurrency:
-  group: nexus-owned-search
+  group: nexus-search-media
   cancel-in-progress: true
 jobs:
   build:
@@ -48,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phase: [owned-index, search]
+        phase: [owned-index, search, downloads, core, noor, updates, web-fixtures]
     steps:
       - uses: actions/checkout@v4
         with:

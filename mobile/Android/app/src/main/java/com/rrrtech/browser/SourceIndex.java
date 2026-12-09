@@ -18,7 +18,8 @@ final class SourceIndex {
         }
     }
     private static final Set<String> SKIP=new HashSet<>(Arrays.asList("a","an","the","of","in","at","and","with","to","download","downloads","watch"));
-    private static final Pattern EPISODE=Pattern.compile("(?:episode|ep|bolum|قسط) ([0-9]{1,4})(?: |$)");
+    private static final Pattern EPISODE=Pattern.compile("(?:^| )(?:episode|ep|bolum|قسط) ?([0-9]{1,4})(?: |$)");
+    private static final Pattern SEASON=Pattern.compile("(?:^| )(?:season|sezon|سیزن) ?([0-9]{1,3})(?: |$)");
     private final List<Page> pages;
     private SourceIndex(List<Page> pages){this.pages=Collections.unmodifiableList(pages);}
     static SourceIndex empty(){return new SourceIndex(new ArrayList<>());}
@@ -39,20 +40,31 @@ final class SourceIndex {
     private static boolean valid(String value){
         try{
             URI u=URI.create(value);
-            return "https".equals(u.getScheme())&&u.getHost()!=null&&u.getRawUserInfo()==null;
+            return "https".equals(u.getScheme())&&u.getHost()!=null&&u.getRawUserInfo()==null
+                    &&(u.getPort()==-1||u.getPort()==443);
         }catch(IllegalArgumentException e){return false;}
     }
     private static String norm(String s){
         String n=Normalizer.normalize(s,Normalizer.Form.NFKD).toLowerCase(Locale.ROOT).replace('ı','i');
-        return n.replaceAll("\\p{M}","").replaceAll("[^\\p{L}\\p{N}]+"," ").trim();
+        StringBuilder digits=new StringBuilder(n.length());
+        n.codePoints().forEach(c->{
+            int digit=Character.digit(c,10);
+            if(digit>=0&&Character.getType(c)==Character.DECIMAL_DIGIT_NUMBER)digits.append((char)('0'+digit));
+            else digits.appendCodePoint(c);
+        });
+        return digits.toString().replaceAll("\\p{M}","").replaceAll("[^\\p{L}\\p{N}]+"," ").trim();
     }
     private static String episode(String normalized){
         Matcher m=EPISODE.matcher(normalized);
         return m.find()?m.group(1):"";
     }
+    private static String season(String normalized){
+        Matcher m=SEASON.matcher(normalized);
+        return m.find()?m.group(1):"";
+    }
     private static Set<String> words(String input){
         Set<String> s=new LinkedHashSet<>();
-        for(String word:input.split(" "))if(word.length()>=2&&!SKIP.contains(word))s.add(word);
+        for(String word:input.split(" "))if(word.length()>=2&&!word.matches("[0-9]+")&&!SKIP.contains(word))s.add(word);
         return s;
     }
     List<Page> search(String phrase){
@@ -65,6 +77,10 @@ final class SourceIndex {
         for(Page p:pages){
             String name=norm(p.title),metadata=norm(p.aliases+" "+p.topic),specific=episode(name);
             if(!specific.isEmpty()&&!requested.isEmpty()&&!specific.equals(requested))continue;
+            if(!specific.isEmpty()&&!requested.isEmpty()){
+                String wantSeason=season(q), hasSeason=season(name);
+                if(!wantSeason.isEmpty()&&!hasSeason.isEmpty()&&!wantSeason.equals(hasSeason))continue;
+            }
             Set<String> names=words(name),tags=words(metadata);
             int match=0,score=0;
             for(String token:terms){

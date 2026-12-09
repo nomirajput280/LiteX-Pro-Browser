@@ -141,7 +141,7 @@ def check_search():
     node("content-desc", "Search", tap=True)
     node("text", "‹     Nexus Search")
     node("text", "Noor360 Pro", node_class="android.widget.TextView")
-    node("text", "Wikipedia references · query sent to Wikipedia")
+    node("text", "Search Wikipedia references")
     print("Nexus default search stays in the app and matches Noor360 Pro.")
     node("class", "android.widget.EditText", tap=True)
     adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
@@ -149,6 +149,7 @@ def check_search():
         adb("shell", "input", "keyevent", "KEYCODE_DEL")
     adb("shell", "input", "text", "Pakistan")
     node("text", "Search", tap=True)
+    node("text", "Search Wikipedia references", tap=True)
     node("text", "Pakistan", node_class="android.widget.TextView")
     print("Wikipedia references render inside the Nexus results screen.")
 
