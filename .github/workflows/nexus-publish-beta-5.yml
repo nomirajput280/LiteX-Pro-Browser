@@ -1,0 +1,65 @@
+name: Publish Nexus Android public beta 5
+on:
+  push:
+    branches: [nexus-public-beta-5]
+    paths: ['.github/workflows/nexus-publish-beta-5.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency: nexus-public-beta-5
+jobs:
+  publish:
+    if: github.repository == 'nomirajput280/LiteX-Pro-Browser'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify the exact emulator-tested APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16245354187/zip" > candidate.zip
+          echo 'c9e7c4062dbc643474a208db34bb39fa13be04e23f352144a581b61ac84a8461  candidate.zip' | sha256sum --check
+          apk=Nexus-GX-Pro-0.1.0-beta.5-Android.apk
+          unzip -p candidate.zip mobile/Android/app/build/outputs/apk/debug/app-debug.apk > "$apk"
+          expected=$(unzip -p candidate.zip SHA256SUMS.txt | cut -d ' ' -f 1)
+          [[ "$expected" =~ ^[a-f0-9]{64}$ ]]
+          printf '%s  %s\n' "$expected" "$apk" | sha256sum --check
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          if [[ ! -x "$sdk/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"
+          fi
+          "$sdk/apksigner" verify --min-sdk-version 29 "$apk"
+          "$sdk/aapt" dump badging "$apk" > badging.txt
+          grep -F "name='com.rrrtech.nexusgx.browser.debug' versionCode='5' versionName='0.1.0-beta.5'" badging.txt
+          grep -Fx "sdkVersion:'29'" badging.txt
+          grep -F "launchable-activity: name='com.rrrtech.browser.Browser'" badging.txt
+          grep -E "^application: .*icon='[^']+'" badging.txt
+          "$sdk/aapt" dump resources "$apk" > resources.txt
+          grep -F 'drawable/ic_nexus_launcher' resources.txt
+          sha256sum "$apk" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Publish only the Android testing prerelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<'NOTES'
+          Android 10 or later. Public testing prerelease, not a stable or Google Play release. This debug-signed build uses `com.rrrtech.nexusgx.browser.debug`. Older beta installations may reject an in-place update when signing keys differ. Back up important browser data before attempting migration; do not uninstall as an update shortcut.
+
+          - Nexus Search shows built-in shortcuts and English/Urdu Wikipedia references inside the browser by default on new installs. It is not an index of the whole web. Existing explicit engine preferences are preserved.
+          - Original launcher icon, canonical Noor360.pro shortcut, direct HTTPS download input and unmetered-only option.
+          - Settings > Check for updates links sideloaded installs to the official GitHub releases. Google Play auto-update is not active for this APK.
+          - This exact APK passed the Android build/lint, core browsing, search, download, Noor360 and update-control emulator checks. Windows and iPhone are unchanged.
+          NOTES
+          tag=nexus-v0.1.0-beta.5
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to replace it."
+            exit 1
+          fi
+          gh release create "$tag" \
+            Nexus-GX-Pro-0.1.0-beta.5-Android.apk SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --target 520f337099965206db2f89e455e0ffe47fca6c17 \
+            --title 'Nexus GX Pro 0.1.0 - Android public beta 5' \
+            --prerelease --latest=false --notes-file release-notes.md
