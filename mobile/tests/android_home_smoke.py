@@ -152,8 +152,20 @@ def check_search():
     node("text", "Pakistan", node_class="android.widget.TextView")
     print("Wikipedia references render inside the Nexus results screen.")
 
+def check_missing():
+    launch_home()
+    node("class", "android.widget.EditText", tap=True)
+    adb("shell", "input", "text", "zzznexustestnotfound")
+    node("content-desc", "Search", tap=True)
+    node("text", "‹     Nexus Search")
+    node("text", "No Wikipedia results. Current shows, downloads, and other web pages may need general web search.")
+    node("text", "Search the web with Brave")
+    print("A missing reference stays on the Nexus screen and offers a separate opt-in web search.")
+
 phase = os.environ.get("NEXUS_SMOKE_PHASE", "all")
-assert phase in {"core", "downloads", "search", "noor", "updates", "all"}
+assert phase in {"core", "downloads", "search", "noor", "updates", "missing", "all"}
+if phase == "missing":
+    check_missing()
 if phase == "search":
     check_search()
 if phase in {"downloads", "all"}:
