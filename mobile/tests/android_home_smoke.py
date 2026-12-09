@@ -13,7 +13,10 @@ def adb(*args):
 def node(attribute, value, tap=False, node_class=None):
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
-        adb("shell", "uiautomator", "dump", "/sdcard/nexus-home-test.xml")
+        try:
+            adb("shell", "uiautomator", "dump", "/sdcard/nexus-home-test.xml")
+        except subprocess.TimeoutExpired:
+            continue
         root = ET.fromstring(adb("shell", "cat", "/sdcard/nexus-home-test.xml"))
         for n in root.iter("node"):
             if n.get(attribute, "").casefold() == value.casefold() and n.get("enabled") != "false" and (not node_class or n.get("class") == node_class):
@@ -28,7 +31,7 @@ def launch_home():
     adb("shell", "am", "start", "-W", "-n", PACKAGE + "/com.rrrtech.browser.Browser")
     node("text", "Nexus GX Pro")
 
-def check_download_and_noor():
+def check_download():
     launch_home()
     # Download a small published checksum file, rather than an executable or media stream.
     asset = ("https://github.com/nomirajput280/LiteX-Pro-Browser/releases/download/"
@@ -56,6 +59,9 @@ def check_download_and_noor():
     adb("shell", "input", "keyevent", "4")
     node("text", "Nexus GX Pro")
     print("Direct download saved the expected public checksum file and can be opened from the Download Center.")
+
+def check_noor():
+    launch_home()
     node("content-desc", "Noor360 Pro", tap=True)
     node("text", "https://noor360.pro/")
     node("content-desc", "Home", tap=True)
@@ -147,10 +153,21 @@ def check_search():
     print("Wikipedia references render inside the Nexus results screen.")
 
 phase = os.environ.get("NEXUS_SMOKE_PHASE", "all")
-assert phase in {"core", "downloads", "search", "all"}
+assert phase in {"core", "downloads", "search", "noor", "updates", "all"}
 if phase == "search":
     check_search()
 if phase in {"downloads", "all"}:
-    check_download_and_noor()
+    check_download()
+if phase == "noor":
+    check_noor()
+if phase == "updates":
+    launch_home()
+    node("content-desc", "Browser menu", tap=True)
+    node("text", "Settings", tap=True)
+    node("text", "Check for updates", tap=True)
+    node("text", "Nexus updates")
+    node("text", "Open releases")
+    node("text", "Cancel", tap=True)
+    print("Sideloaded build offers an explicit GitHub release check without installing anything.")
 if phase in {"core", "all"}:
     check_core()
