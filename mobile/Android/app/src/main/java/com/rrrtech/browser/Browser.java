@@ -64,6 +64,8 @@ public class Browser extends Activity {
     private WebView active;
     private boolean blockImages;
     private static final String TRACKER_BLOCKING = "tracker_blocking";
+    private static final String TRACKER_SITE_CHOICES = "tracker_site_choices";
+    private volatile Set<String> trackerSiteChoices = Collections.emptySet();
     private volatile boolean blockTrackers;
     private final Map<WebView,TrackerBlocker.Tab> trackerTabs = new HashMap<>();
     private static final String[] ENGINES = {"Google", "Bing", "DuckDuckGo", "Brave", "Yahoo", "Ecosia", "Yandex", "Nexus"};
@@ -88,6 +90,8 @@ public class Browser extends Activity {
         playUpdates = new PlayUpdates(this, () -> open(false,"https://github.com/nomirajput280/LiteX-Pro-Browser/releases"));
         blockImages = getPreferences(0).getBoolean("lite", false);
         blockTrackers = getPreferences(0).getBoolean(TRACKER_BLOCKING, false);
+        Set<String> choices = getPreferences(0).getStringSet(TRACKER_SITE_CHOICES,Collections.emptySet());
+        trackerSiteChoices = Collections.unmodifiableSet(new LinkedHashSet<>(choices));
         night = getPreferences(0).getBoolean("night", false);
         root = vertical();
         root.setOnApplyWindowInsetsListener((v,i)->{
@@ -382,8 +386,10 @@ public class Browser extends Activity {
                     trackerTab.topHost = "https".equalsIgnoreCase(uri.getScheme()) ? TrackerBlocker.host(uri.getHost()) : "";
                     return null;
                 }
-                if (!TrackerBlocker.blocks(blockTrackers, trackerTab, uri.getScheme(), uri.getHost(), request.getMethod()))
+                if ((!privateMode && trackerSiteChoices.contains(trackerTab.topHost))
+                        || !TrackerBlocker.blocks(blockTrackers, trackerTab, uri.getScheme(), uri.getHost(), request.getMethod()))
                     return null;
+                trackerTab.countBlocked();
                 return new WebResourceResponse("text/plain", "UTF-8", 204, "No Content",
                         Collections.singletonMap("Cache-Control", "no-store"), new java.io.ByteArrayInputStream(new byte[0]));
             }
@@ -943,29 +949,81 @@ public class Browser extends Activity {
         systemSettings(manager.createRequestRoleIntent(RoleManager.ROLE_BROWSER));
     }
     private void systemSettings(Intent intent){try{startActivity(intent);}catch(ActivityNotFoundException e){message("This setting is unavailable on your device.");}}
+    private void saveTrackerChoices(Set<String> sites){
+        trackerSiteChoices=Collections.unmodifiableSet(new LinkedHashSet<>(sites));
+        getPreferences(0).edit().putStringSet(TRACKER_SITE_CHOICES,new LinkedHashSet<>(sites)).apply();
+    }
     private void privacyShield(){
         WebView origin = webPage() ? active : null;
         TrackerBlocker.Tab tab = origin == null ? null : trackerTabs.get(origin);
         String host = tab == null ? "" : TrackerBlocker.host(Uri.parse(origin.getUrl()).getHost());
-        boolean paused = tab != null && tab.paused(host);
-        String state = !blockTrackers ? "Off" : paused ? "Paused on this site in this tab" : "On";
-        AlertDialog.Builder shield = new AlertDialog.Builder(this).setTitle("Privacy shield · " + state)
-            .setMessage("Blocks some third-party tracker requests in Nexus pages using a small offline list. "
-                + "It does not block every tracker, cover other apps or act as a VPN."
-                + (blockTrackers && !host.isEmpty() ? "\n\nIf " + host
-                    + " stops working, pause the shield for this site in this tab. This exception ends when the tab closes." : ""))
-            .setNegativeButton("Close", null)
-            .setPositiveButton(blockTrackers ? "Turn off" : "Turn on", (d,i)->{
-                blockTrackers = !blockTrackers;
-                getPreferences(0).edit().putBoolean(TRACKER_BLOCKING,blockTrackers).apply();
-                if (origin != null && origin == active && webPage()) origin.reload();
-            });
-        if (blockTrackers && !host.isEmpty()) shield.setNeutralButton(paused ? "Resume here" : "Pause here", (d,i)->{
-            if (origin != active || !webPage() || !host.equals(TrackerBlocker.host(Uri.parse(origin.getUrl()).getHost()))) return;
-            if (paused) tab.resume(host); else tab.pause(host);
-            origin.reload();
+        boolean privateTab=origin!=null&&profiles.containsKey(origin);
+        boolean temporary=tab!=null&&tab.paused(host);
+        boolean remembered=!privateTab&&trackerSiteChoices.contains(host);
+        String state = !blockTrackers ? "Off" : remembered ? "Paused for this site" : temporary ? "Paused in this tab" : "On";
+        ArrayList<String> choices=new ArrayList<>();ArrayList<Runnable> actions=new ArrayList<>();
+        choices.add(blockTrackers?"Turn shield off everywhere":"Turn shield on");
+        actions.add(()->{
+            blockTrackers=!blockTrackers;
+            getPreferences(0).edit().putBoolean(TRACKER_BLOCKING,blockTrackers).apply();
+            if(origin!=null&&origin==active&&webPage())origin.reload();
         });
-        shield.show();
+        if(blockTrackers&&!host.isEmpty()&&!remembered){
+            choices.add(temporary?"Resume shield in this tab":"Pause shield in this tab");
+            actions.add(()->{
+                if(!shieldSiteStillOpen(origin,host))return;
+                if(temporary)tab.resume(host);else tab.pause(host);
+                origin.reload();
+            });
+        }
+        if(blockTrackers&&!privateTab&&!host.isEmpty()){
+            choices.add(remembered?"Forget this site's exception":"Remember shield off for this site");
+            actions.add(()->{
+                if(!shieldSiteStillOpen(origin,host))return;
+                Set<String> next=new LinkedHashSet<>(trackerSiteChoices);
+                if(remembered)next.remove(host);
+                else if(next.size()<64)next.add(host);
+                else{message("Up to 64 exceptions can be saved. Clear old exceptions first.");return;}
+                tab.resume(host);saveTrackerChoices(next);origin.reload();
+            });
+        }
+        if(!privateTab&&!trackerSiteChoices.isEmpty()){
+            choices.add("Clear "+trackerSiteChoices.size()+" saved site exceptions");
+            actions.add(()->new AlertDialog.Builder(this).setTitle("Clear saved site exceptions?")
+                .setMessage("The shield will use your global preference on those sites.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Clear",(d,k)->{
+                    saveTrackerChoices(Collections.emptySet());
+                    if(origin!=null&&origin==active&&webPage())origin.reload();
+                }).show());
+        }
+        if(!privateTab&&!host.isEmpty()){
+            choices.add("Copy link without common tracking tags");
+            actions.add(()->{
+                if(!shieldSiteStillOpen(origin,host))return;
+                String url=origin.getUrl(),clean=PrivacyLinks.clean(url);
+                if(clean.equals(url)){message("No removable tracking tags found.");return;}
+                ClipboardManager clipboard=getSystemService(ClipboardManager.class);
+                if(clipboard!=null){clipboard.setPrimaryClip(ClipData.newPlainText("Nexus clean link",clean));message("Clean link copied.");}
+            });
+        }
+        String count=tab==null?"":"\n\nTracker requests blocked in this tab: "+tab.blockedCount();
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Privacy shield · "+state)
+            .setItems(choices.toArray(new String[0]),(d,index)->actions.get(index).run())
+            .setNegativeButton("Close",null).create();
+        TextView explanation=label("Blocks some known trackers using a small offline list, not every ad or tracker. It is not a VPN."
+            +(host.isEmpty()?"":"\nCurrent site: "+host)+count,14,muted());
+        explanation.setPadding(dp(22),0,dp(22),dp(8));
+        // Put the explanatory text above the choices without replacing the list content.
+        dialog.setCustomTitle(shieldHeading("Privacy shield · "+state,explanation));
+        dialog.show();
+    }
+    private View shieldHeading(String state,TextView explanation){
+        LinearLayout box=vertical();TextView header=label(state,20,ink());
+        header.setPadding(dp(22),dp(18),dp(22),dp(9));box.addView(header);box.addView(explanation);
+        return box;
+    }
+    private boolean shieldSiteStillOpen(WebView origin,String host){
+        return origin==active&&webPage()&&host.equals(TrackerBlocker.host(Uri.parse(origin.getUrl()).getHost()));
     }
     private void vpnSettings(){
         new AlertDialog.Builder(this).setTitle("Android VPN settings")
