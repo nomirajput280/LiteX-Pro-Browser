@@ -1,0 +1,25 @@
+name: Nexus privacy rule checks
+on:
+  push:
+    branches: [nexus-privacy-upgrade]
+    paths:
+      - 'mobile/Android/**'
+      - 'mobile/tests/TrackerBlockerTest.java'
+      - '.github/workflows/nexus-privacy.yml'
+permissions:
+  contents: read
+jobs:
+  tracker-policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: |
+          javac -d /tmp/nexus-privacy mobile/Android/app/src/main/java/com/rrrtech/browser/TrackerBlocker.java mobile/tests/TrackerBlockerTest.java
+          java -cp /tmp/nexus-privacy com.rrrtech.browser.TrackerBlockerTest
