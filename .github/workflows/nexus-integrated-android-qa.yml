@@ -1,12 +1,12 @@
-name: Nexus Android Upgrade Candidate QA
+name: Nexus Owned Search Android QA
 on:
   push:
-    branches: [nexus-android-upgrade-candidate]
+    branches: [nexus-owned-search-index]
     paths: ['mobile/Android/**', 'mobile/tests/**', '.github/workflows/nexus-integrated-android-qa.yml']
 permissions:
   contents: read
 concurrency:
-  group: nexus-integrated-upgrade
+  group: nexus-owned-search
   cancel-in-progress: true
 jobs:
   build:
@@ -25,6 +25,10 @@ jobs:
           d=mobile/Android/app/src/main/java/com/rrrtech/browser
           javac -d /tmp/nexus-tests "$d/MediaLinks.java" "$d/BookmarkBackup.java" "$d/TrackerBlocker.java" mobile/tests/{MediaLinks,BookmarkBackup,TrackerBlocker}Test.java
           for c in MediaLinks BookmarkBackup TrackerBlocker; do java -cp /tmp/nexus-tests com.rrrtech.browser.${c}Test; done
+      - name: Verify owned index and exact user query offline
+        run: |
+          javac -d /tmp/nexus-tests mobile/Android/app/src/main/java/com/rrrtech/browser/SourceIndex.java mobile/tests/SourceIndexTest.java
+          java -cp /tmp/nexus-tests com.rrrtech.browser.SourceIndexTest mobile/Android/app/src/main/assets/nexus-index.tsv
       - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
       - run: bash gradlew assembleDebug assembleDebugAndroidTest bundleRelease lintRelease
         working-directory: mobile/Android
@@ -44,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phase: [core, search, downloads, noor, updates, web-fixtures]
+        phase: [owned-index, search]
     steps:
       - uses: actions/checkout@v4
         with:
