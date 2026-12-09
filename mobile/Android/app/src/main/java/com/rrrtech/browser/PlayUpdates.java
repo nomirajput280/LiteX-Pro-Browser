@@ -33,7 +33,7 @@ final class PlayUpdates {
         prefs = activity.getSharedPreferences("nexus_play_updates", Activity.MODE_PRIVATE);
         manager = fromPlay(activity) ? AppUpdateManagerFactory.create(activity) : null;
         listener = state -> {
-            if (state.installStatus() == InstallStatus.DOWNLOADED) showReady();
+            if (state.installStatus() == InstallStatus.DOWNLOADED) activity.runOnUiThread(this::showReady);
         };
         if (manager != null) manager.registerListener(listener);
     }
@@ -78,7 +78,7 @@ final class PlayUpdates {
             return;
         }
         activeCheck = true;
-        manager.getAppUpdateInfo().addOnSuccessListener(activity, info -> {
+        manager.getAppUpdateInfo().addOnSuccessListener(info -> {
             activeCheck = false;
             if (!visible()) return;
             if (info.installStatus() == InstallStatus.DOWNLOADED) {
@@ -90,7 +90,7 @@ final class PlayUpdates {
             } else if (manual) {
                 tell("No Google Play update is available right now.");
             }
-        }).addOnFailureListener(activity, error -> {
+        }).addOnFailureListener(error -> {
             activeCheck = false;
             if (manual && visible()) tell("Couldn't check Google Play right now.");
         });
@@ -136,7 +136,7 @@ final class PlayUpdates {
                 .setMessage("Restart Nexus to install the downloaded update. Unsaved tabs may close.")
                 .setPositiveButton("Restart and update", (d,i) -> {
                     completing = true;
-                    manager.completeUpdate().addOnFailureListener(activity, error -> {
+                    manager.completeUpdate().addOnFailureListener(error -> {
                         completing = false;
                         if (visible()) tell("Couldn't finish the update. Try Check for updates again.");
                     });
