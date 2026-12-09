@@ -846,20 +846,39 @@ public class Browser extends Activity {
         return ids;
     }
     private static final class Transfer {
-        final long id, current, total;final int status;final String title;
-        Transfer(long id,int status,long current,long total,String title){
-            this.id=id;this.status=status;this.current=current;this.total=total;this.title=title;
+        final long id, current, total;final int status,reason;final String title,source,mime;
+        Transfer(long id,int status,int reason,long current,long total,String title,String source,String mime){
+            this.id=id;this.status=status;this.reason=reason;this.current=current;this.total=total;
+            this.title=title;this.source=source;this.mime=mime;
         }
         String detail(){
             switch(status){
                 case DownloadManager.STATUS_SUCCESSFUL:return "Complete · "+TransferProgress.bytes(total>=0?total:current);
-                case DownloadManager.STATUS_FAILED:return "Failed";
-                case DownloadManager.STATUS_PAUSED:return "Waiting for Android to resume · "+TransferProgress.bytes(current);
+                case DownloadManager.STATUS_FAILED:return failure();
+                case DownloadManager.STATUS_PAUSED:
+                    String progress=" · "+TransferProgress.bytes(current)+" downloaded";
+                    switch(reason){
+                        case DownloadManager.PAUSED_WAITING_FOR_NETWORK:return "Waiting for a connection"+progress;
+                        case DownloadManager.PAUSED_QUEUED_FOR_WIFI:return "Waiting for Wi-Fi"+progress;
+                        case DownloadManager.PAUSED_WAITING_TO_RETRY:return "Android will retry when possible"+progress;
+                        default:return "Android paused the download"+progress;
+                    }
                 case DownloadManager.STATUS_PENDING:return "Queued";
                 case DownloadManager.STATUS_RUNNING:
                     int p=TransferProgress.percent(current,total);
                     return p<0?TransferProgress.bytes(current)+" downloaded":p+"% · "+TransferProgress.bytes(current)+" / "+TransferProgress.bytes(total);
                 default:return "Status unavailable";
+            }
+        }
+        private String failure(){
+            switch(reason){
+                case DownloadManager.ERROR_CANNOT_RESUME:return "Could not resume. Start a fresh copy.";
+                case DownloadManager.ERROR_INSUFFICIENT_SPACE:return "Not enough storage. Free space before retrying.";
+                case DownloadManager.ERROR_FILE_ALREADY_EXISTS:return "A file with this name already exists.";
+                case DownloadManager.ERROR_FILE_ERROR:case DownloadManager.ERROR_DEVICE_NOT_FOUND:return "Download storage unavailable.";
+                case DownloadManager.ERROR_HTTP_DATA_ERROR:return "The connection ended before the file finished.";
+                case DownloadManager.ERROR_TOO_MANY_REDIRECTS:return "The link redirected too many times.";
+                default:return reason>=400&&reason<=599?"Server error ("+reason+")":"Download failed.";
             }
         }
     }
@@ -895,6 +914,9 @@ public class Browser extends Activity {
             .setPositiveButton("Save",(d,i)->enqueueDownload(link,name,mime,privateTransfer,false)).show();
     }
     private void enqueueDownload(String link,String name,String mime,boolean privateTransfer,boolean unmeteredOnly){
+        enqueueDownload(link,name,mime,privateTransfer,unmeteredOnly,-1);
+    }
+    private void enqueueDownload(String link,String name,String mime,boolean privateTransfer,boolean unmeteredOnly,long replaced){
         try{
             DownloadManager manager=getSystemService(DownloadManager.class);
             if(manager==null){message("Downloads are unavailable on this device.");return;}
@@ -905,7 +927,12 @@ public class Browser extends Activity {
             req.setAllowedOverMetered(!unmeteredOnly);
             req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             long id=manager.enqueue(req);
-            if(!privateTransfer)rememberTransfer(id);
+            if(!privateTransfer){
+                if(replaced>=0){List<Long> ids=transferIds();ids.remove(replaced);
+                    getPreferences(0).edit().putString(TRANSFERS,new JSONArray(ids).toString()).apply();}
+                rememberTransfer(id);
+            }
+            if(replaced>=0)downloads();
             message(privateTransfer?"Download queued. The file persists in Android Downloads.":"Download queued in Nexus Download Center.");
         }catch(RuntimeException e){message("Download could not be started.");}
     }
@@ -919,7 +946,7 @@ public class Browser extends Activity {
         actions.addView(refresh,new LinearLayout.LayoutParams(0,dp(48),1));
         actions.addView(all,new LinearLayout.LayoutParams(0,dp(48),1));
         actions.addView(link,new LinearLayout.LayoutParams(0,dp(48),1));
-        TextView hint=label("Regular Nexus downloads appear here. Files may also appear in Android Downloads.",13,muted());
+        TextView hint=label("Android continues queued transfers in the background and retries when possible. Some servers do not allow resuming. Files remain in Android Downloads.",13,muted());
         hint.setPadding(dp(8),dp(8),dp(8),dp(12));parent.addView(hint);
         ScrollView scroll=new ScrollView(this);parent.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout rows=vertical();scroll.addView(rows);
@@ -939,8 +966,11 @@ public class Browser extends Activity {
                         if(!ids.contains(id))continue;
                         String name=c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE));
                         results.put(id,new Transfer(id,c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)),
+                            c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON)),
                             c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)),
-                            c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)),name==null||name.isEmpty()?"Download":name));
+                            c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)),name==null||name.isEmpty()?"Download":name,
+                            c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_URI)),
+                            c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_MEDIA_TYPE))));
                     }
                 }catch(RuntimeException ignored){available=false;}
             }
@@ -962,11 +992,30 @@ public class Browser extends Activity {
                         row.addView(progress,new LinearLayout.LayoutParams(-1,dp(5)));
                     }
                     if(t.status==DownloadManager.STATUS_SUCCESSFUL)row.addView(action("Open file",13,()->openTransfer(dm,t.id)));
+                    if(!profiles.containsKey(active)&&t.status==DownloadManager.STATUS_FAILED&&t.source!=null&&downloadLink(t.source))
+                        row.addView(action("Retry from start",13,()->retryTransfer(t)));
                     if(t.status==DownloadManager.STATUS_PENDING||t.status==DownloadManager.STATUS_RUNNING||t.status==DownloadManager.STATUS_PAUSED)
                         row.addView(action("Cancel download",13,()->cancelTransfer(dm,t)));
                 }
             });
         },"nexus-downloads").start();
+    }
+    private void retryTransfer(Transfer t){
+        // Recover only the source held by Android for this tracked regular transfer.
+        // No source URI or credentials are copied into Nexus preferences.
+        if(!downloadLink(t.source))return;
+        String safe=downloadFileName(t.source,"attachment; filename=\""+t.title.replace("\"","")+"\"",t.mime);
+        int dot=safe.lastIndexOf('.');
+        String ext=dot>0&&safe.length()-dot<=16?safe.substring(dot):"";
+        String stem=ext.isEmpty()?safe:safe.substring(0,dot);
+        String suffix="-retry-"+Long.toString(System.currentTimeMillis(),36);
+        // Use a new destination so a previously saved file is never overwritten.
+        String name=stem.substring(0,Math.min(stem.length(),100-ext.length()-suffix.length())).trim()+suffix+ext;
+        new AlertDialog.Builder(this).setTitle("Start a fresh copy?")
+            .setMessage(Uri.parse(t.source).getHost()+"\nThis starts at zero and saves as "+name+".")
+            .setNegativeButton("Cancel",null)
+            .setNeutralButton("Unmetered only",(d,i)->enqueueDownload(t.source,name,t.mime,false,true,t.id))
+            .setPositiveButton("Start",(d,i)->enqueueDownload(t.source,name,t.mime,false,false,t.id)).show();
     }
     private void openTransfer(DownloadManager dm,long id){
         try{
