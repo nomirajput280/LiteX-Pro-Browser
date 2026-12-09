@@ -291,13 +291,24 @@ public class Browser extends Activity {
                 if(isFinishing()||isDestroyed()||panel!=opened||!opened.isShowing())return;
                 if(results==null){
                     status.setText("Could not reach Wikipedia. Check your connection and try again.");
-                    body.addView(action("Retry Nexus Search",14,()->nexusResults(query)));return;
+                    body.addView(action("Retry Nexus Search",14,()->nexusResults(query)));
+                    addWebFallback(body,query);return;
                 }
-                if(results.isEmpty()){status.setText("No Wikipedia results. Try a broader topic or paste the website address.");return;}
+                if(results.isEmpty()){
+                    status.setText("No Wikipedia results. Current shows, downloads, and other web pages may need general web search.");
+                    addWebFallback(body,query);return;
+                }
                 status.setVisibility(View.GONE);
                 for(NexusSearch.Result item:results)addSearchResult(body,item);
             });
         });
+    }
+    private void addWebFallback(LinearLayout body,String query){
+        body.addView(label("Optional: search the wider web. Your query is sent only if you choose Brave Search.",13,muted()));
+        body.addView(action("Search the web with Brave",14,()->{
+            dismissPanel();
+            navigate("https://search.brave.com/search?q="+Uri.encode(query));
+        }));
     }
     private void addSearchResult(LinearLayout list,NexusSearch.Result item){
         TextView title=action(item.title,17,()->{dismissPanel();navigate(item.url);});
