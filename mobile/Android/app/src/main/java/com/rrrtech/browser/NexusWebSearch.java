@@ -38,8 +38,12 @@ final class NexusWebSearch {
         return endpoint.getHost()+(endpoint.getPort()>0?":"+endpoint.getPort():"");
     }
     static List<NexusSearch.Result> query(URI endpoint,String query) throws Exception {
+        return query(endpoint,query,"general");
+    }
+    static List<NexusSearch.Result> query(URI endpoint,String query,String topic) throws Exception {
+        if(!("general".equals(topic)||"news".equals(topic)||"media".equals(topic)))throw new IOException("Invalid search category");
         if(endpoint==null||query.isEmpty()||query.length()>NexusSearch.MAX_QUERY)throw new IOException("Invalid search");
-        byte[] form=("format=json&categories=general&safesearch=1&q="+URLEncoder.encode(query,"UTF-8"))
+        byte[] form=("format=json&categories="+(topic.equals("media")?"general":topic)+(topic.equals("media")?"&nexus_view=media":"")+"&safesearch=1&q="+URLEncoder.encode(query,"UTF-8"))
                 .getBytes(StandardCharsets.UTF_8);
         HttpURLConnection c=(HttpURLConnection)endpoint.toURL().openConnection();
         c.setInstanceFollowRedirects(false);
