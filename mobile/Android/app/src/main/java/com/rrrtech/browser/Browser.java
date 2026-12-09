@@ -36,6 +36,8 @@ public class Browser extends Activity {
     private static final String TRANSFERS = "nexus_regular_download_ids";
     private int downloadSort;
     private VideoView offlinePlayer;
+    private static final int SAVE_RENAMED_DOWNLOAD=4301;
+    private Uri renameSource;
     private static final String PAGE_TEXT_SIZE = "page_text_size";
     private static final String READING_LIST = "reading_list";
     private static final int DEFAULT_PAGE_TEXT_SIZE = 110;
@@ -75,6 +77,8 @@ public class Browser extends Activity {
     private PlayUpdates playUpdates;
     public void onCreate(Bundle state) {
         super.onCreate(state);
+        String pendingCopy=state==null?null:state.getString("download_copy_source");
+        if(pendingCopy!=null)renameSource=Uri.parse(pendingCopy);
         playUpdates = new PlayUpdates(this, () -> open(false,"https://github.com/nomirajput280/LiteX-Pro-Browser/releases"));
         blockImages = getPreferences(0).getBoolean("lite", false);
         night = getPreferences(0).getBoolean("night", false);
@@ -1037,9 +1041,10 @@ public class Browser extends Activity {
             String mime=dm.getMimeTypeForDownloadedFile(t.id);
             if(uri==null||!"content".equals(uri.getScheme())){message("File is unavailable.");return;}
             boolean media=mime!=null&&(mime.startsWith("video/")||mime.startsWith("audio/"));
-            String[] actions=media?new String[]{"Play offline","Share file"}:new String[]{"Share file"};
+            String[] actions=media?new String[]{"Play offline","Share file","Save renamed copy"}:new String[]{"Share file","Save renamed copy"};
             new AlertDialog.Builder(this).setTitle(t.title).setItems(actions,(d,i)->{
                 if(media&&i==0)playDownloadedMedia(uri,t.title);
+                else if(i==actions.length-1)saveRenamedCopy(uri,t.title,mime);
                 else {
                     Intent share=new Intent(Intent.ACTION_SEND).setType(mime==null?"application/octet-stream":mime);
                     share.putExtra(Intent.EXTRA_STREAM,uri);
@@ -1050,6 +1055,43 @@ public class Browser extends Activity {
                 }
             }).setNegativeButton("Close",null).show();
         }catch(RuntimeException e){message("File is unavailable.");}
+    }
+    private void saveRenamedCopy(Uri uri,String title,String mime){
+        if(renameSource!=null){message("Finish the current file picker first.");return;}
+        String type=mime!=null&&mime.matches("[a-zA-Z0-9.+_-]+/[a-zA-Z0-9.+_-]+")?mime:"application/octet-stream";
+        Intent picker=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type);
+        picker.putExtra(Intent.EXTRA_TITLE,title);
+        renameSource=uri;
+        try{startActivityForResult(picker,SAVE_RENAMED_DOWNLOAD);}
+        catch(RuntimeException e){renameSource=null;message("A save location could not be opened.");}
+    }
+    @Override protected void onSaveInstanceState(Bundle saved){
+        super.onSaveInstanceState(saved);
+        if(renameSource!=null)saved.putString("download_copy_source",renameSource.toString());
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request!=SAVE_RENAMED_DOWNLOAD)return;
+        Uri source=renameSource;renameSource=null;
+        Uri target=data==null?null:data.getData();
+        if(result!=RESULT_OK||source==null||target==null)return;
+        if(!"content".equals(source.getScheme())||!"content".equals(target.getScheme())||source.equals(target)){
+            message("Pick a new file location.");return;
+        }
+        android.content.ContentResolver resolver=getApplicationContext().getContentResolver();
+        message("Saving a copy. The original stays unchanged.");
+        new Thread(()->{
+            boolean copied=false;
+            try(InputStream in=resolver.openInputStream(source);OutputStream out=resolver.openOutputStream(target,"w")){
+                if(in==null||out==null)throw new IOException("File unavailable");
+                byte[] buf=new byte[65536];int length;
+                while((length=in.read(buf))!=-1)out.write(buf,0,length);
+                out.flush();copied=true;
+            }catch(IOException|RuntimeException e){copied=false;}
+            if(!copied)try{android.provider.DocumentsContract.deleteDocument(resolver,target);}catch(Exception ignored){}
+            final boolean done=copied;
+            runOnUiThread(()->{if(!isDestroyed())message(done?"Renamed copy saved.":"Copy failed. The original is unchanged.");});
+        },"nexus-download-copy").start();
     }
     private void playDownloadedMedia(Uri uri,String title){
         LinearLayout body=vertical();body.setBackgroundColor(paper());body.setPadding(dp(12),dp(8),dp(12),dp(12));
