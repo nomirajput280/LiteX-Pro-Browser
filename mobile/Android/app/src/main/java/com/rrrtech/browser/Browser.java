@@ -450,6 +450,7 @@ public class Browser extends Activity {
     private final Map<String,Integer> groupColors=new LinkedHashMap<>();
     private static final String[] GROUP_COLORS={"Teal","Amber","Blue","Violet"};
     private static final int[] GROUP_RGB={0xff008577,0xff9a5500,0xff315fc4,0xff793cc0};
+    private static final int[] GROUP_NIGHT_RGB={0xff80decf,0xffffc37b,0xffa8c8ff,0xffd9b8ff};
     private void editTabGroup(WebView tab){
         if(!tabs.contains(tab)||profiles.containsKey(tab))return;
         List<String> names=new ArrayList<>(groupColors.keySet());
@@ -505,7 +506,7 @@ public class Browser extends Activity {
             view.setText(group+" · "+tabTitle(tab));
             int color=groupColors.getOrDefault(group,0);
             android.text.SpannableString label=new android.text.SpannableString(view.getText());
-            label.setSpan(new android.text.style.ForegroundColorSpan(night?0xffb6dcff:GROUP_RGB[color]),0,group.length(),0);
+            label.setSpan(new android.text.style.ForegroundColorSpan(night?GROUP_NIGHT_RGB[color]:GROUP_RGB[color]),0,group.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             view.setText(label);
         }
     }
