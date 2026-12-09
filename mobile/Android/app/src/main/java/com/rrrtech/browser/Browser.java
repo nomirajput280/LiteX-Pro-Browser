@@ -70,8 +70,10 @@ public class Browser extends Activity {
     private String engine(){return SEARCH[engineIndex()];}
 
 
+    private PlayUpdates playUpdates;
     public void onCreate(Bundle state) {
         super.onCreate(state);
+        playUpdates = new PlayUpdates(this, () -> open(false,"https://github.com/nomirajput280/LiteX-Pro-Browser/releases"));
         blockImages = getPreferences(0).getBoolean("lite", false);
         night = getPreferences(0).getBoolean("night", false);
         root = vertical();
@@ -694,6 +696,7 @@ public class Browser extends Activity {
         setting(rows,"Notification settings",()->systemSettings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
         setting(rows,"Search settings · "+ENGINES[engineIndex()],()->{dismissPanel();chooseEngine();});
         setting(rows,"Themes",this::themes);
+        setting(rows,"Check for updates",()->{dismissPanel();playUpdates.check(true);});
         setting(rows,"Page text size · "+pageTextSize()+"%",()->{dismissPanel();choosePageText();});
         setting(rows,"Read later",()->{dismissPanel();readingList();});
         setting(rows,"Manage shortcuts",()->{dismissPanel();manageShortcuts();});
@@ -1054,6 +1057,7 @@ public class Browser extends Activity {
     }
     private void message(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     public void onBackPressed(){back();}
-    protected void onPause(){saveSession();super.onPause();}
-    protected void onDestroy(){searchQueue.shutdownNow();dismissPanel();for(WebView w:new ArrayList<>(tabs))close(w);super.onDestroy();}
+    @Override protected void onResume(){super.onResume();if(playUpdates!=null)playUpdates.resume();}
+    @Override protected void onPause(){if(playUpdates!=null)playUpdates.pause();saveSession();super.onPause();}
+    protected void onDestroy(){if(playUpdates!=null)playUpdates.close();searchQueue.shutdownNow();dismissPanel();for(WebView w:new ArrayList<>(tabs))close(w);super.onDestroy();}
 }
