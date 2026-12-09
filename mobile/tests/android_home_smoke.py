@@ -152,8 +152,19 @@ def check_search():
     node("text", "Pakistan", node_class="android.widget.TextView")
     print("Wikipedia references render inside the Nexus results screen.")
 
+def check_owned_index():
+    launch_home()
+    node("class", "android.widget.EditText", tap=True)
+    adb("shell", "input", "text", "fateh%sepisode%s92")
+    node("content-desc", "Search", tap=True)
+    node("text", "Nexus Index · official sources")
+    node("text", "Sultan Muhammad Fateh · Season 4 Episode 92 (TRT 1)")
+    print("Nexus Android displays the official episode link from its built-in index.")
+
 phase = os.environ.get("NEXUS_SMOKE_PHASE", "all")
-assert phase in {"core", "downloads", "search", "noor", "updates", "all"}
+assert phase in {"core", "downloads", "search", "noor", "updates", "owned-index", "all"}
+if phase == "owned-index":
+    check_owned_index()
 if phase == "search":
     check_search()
 if phase in {"downloads", "all"}:
