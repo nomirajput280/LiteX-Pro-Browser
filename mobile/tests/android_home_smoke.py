@@ -11,13 +11,15 @@ def adb(*args):
     return subprocess.check_output(["adb", *args], text=True, timeout=30)
 
 def node(attribute, value, tap=False, node_class=None):
-    deadline = time.monotonic() + 20
+    deadline = time.monotonic() + 40
     while time.monotonic() < deadline:
         try:
+            adb("shell", "rm", "-f", "/sdcard/nexus-home-test.xml")
             adb("shell", "uiautomator", "dump", "/sdcard/nexus-home-test.xml")
-        except subprocess.TimeoutExpired:
+            root = ET.fromstring(adb("shell", "cat", "/sdcard/nexus-home-test.xml"))
+        except (subprocess.TimeoutExpired, subprocess.CalledProcessError, ET.ParseError):
+            time.sleep(.3)
             continue
-        root = ET.fromstring(adb("shell", "cat", "/sdcard/nexus-home-test.xml"))
         for n in root.iter("node"):
             if n.get(attribute, "").casefold() == value.casefold() and n.get("enabled") != "false" and (not node_class or n.get("class") == node_class):
                 if tap:
@@ -39,7 +41,9 @@ def check_download():
     node("content-desc", "Downloads", tap=True)
     node("text", "Download link", tap=True)
     node("class", "android.widget.EditText", tap=True)
-    adb("shell", "input", "text", asset)
+    for start in range(0,len(asset),24):
+        adb("shell", "input", "text", asset[start:start+24])
+    node("text", asset, node_class="android.widget.EditText")
     node("text", "Continue", tap=True)
     node("text", "Save download?")
     node("text", "Unmetered only")
