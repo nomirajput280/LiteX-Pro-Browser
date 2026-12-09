@@ -164,7 +164,7 @@ if phase == "updates":
     launch_home()
     node("content-desc", "Browser menu", tap=True)
     node("text", "Settings", tap=True)
-    node("text", "Check for updates", tap=True)
+    node("text", "Check for updates   ›", tap=True)
     node("text", "Nexus updates")
     node("text", "Open releases")
     node("text", "Cancel", tap=True)
