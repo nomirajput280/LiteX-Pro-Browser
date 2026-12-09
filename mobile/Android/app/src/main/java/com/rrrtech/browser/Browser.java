@@ -64,7 +64,7 @@ public class Browser extends Activity {
     private static final String[] SITES = {"Google", "YouTube", "AI Markaz", "Noor360 Pro", "Facebook", "Instagram", "TikTok", "X", "Reddit", "Wikipedia", "ChatGPT", "Perplexity", "Amazon"};
     private static final String[] URLS = {"https://www.google.com", "https://www.youtube.com", "https://aimarkaz.xyz", "https://noor360.pro/", "https://www.facebook.com", "https://www.instagram.com", "https://www.tiktok.com", "https://x.com", "https://www.reddit.com", "https://www.wikipedia.org", "https://chatgpt.com", "https://www.perplexity.ai", "https://www.amazon.com"};
     private static final int NEXUS_ENGINE = ENGINES.length-1;
-    private final java.util.concurrent.ExecutorService searchQueue=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final java.util.concurrent.ExecutorService searchQueue=java.util.concurrent.Executors.newFixedThreadPool(2);
     private java.util.concurrent.Future<?> searchTask;
     private int engineIndex(){int i=getPreferences(0).getInt("engine",NEXUS_ENGINE);return i>=0&&i<ENGINES.length?i:NEXUS_ENGINE;}
     private String engine(){return SEARCH[engineIndex()];}
@@ -86,6 +86,9 @@ public class Browser extends Activity {
         address.setSelectAllOnFocus(true);
         address.setOnEditorActionListener((v,id,event)->{navigate(address.getText().toString());return true;});
         toolbar.addView(address,new LinearLayout.LayoutParams(0,dp(44),1));
+        TextView submitAddress=action("→",20,()->navigate(address.getText().toString()));
+        submitAddress.setContentDescription("Submit address");
+        toolbar.addView(submitAddress,new LinearLayout.LayoutParams(dp(44),dp(44)));
         root.addView(toolbar);
         progress = new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
         root.addView(progress,new LinearLayout.LayoutParams(-1,dp(2)));
@@ -264,7 +267,17 @@ public class Browser extends Activity {
                 addSearchResult(body,new NexusSearch.Result(SITES[k],Uri.parse(URLS[k]).getHost(),URLS[k]));
             }
         }
+        if(!privateSearch){
+            boolean shown=false;
+            for(String bookmark:entries("bookmarks")){
+                if(!https(bookmark)||!bookmark.toLowerCase(Locale.ROOT).contains(needle))continue;
+                if(!shown){body.addView(label("Saved bookmarks · this device",15,muted()));shown=true;}
+                String host=Uri.parse(bookmark).getHost();
+                addSearchResult(body,new NexusSearch.Result(host==null?"Bookmark":host,bookmark,bookmark));
+            }
+        }
         body.addView(label("Wikipedia references · query sent to Wikipedia",14,muted()));
+        body.addView(label("Searches shortcuts and Wikipedia, not the whole web.",13,muted()));
         TextView status=label("Searching…",14,muted());body.addView(status);
         resultPage.setFocusableInTouchMode(true);resultPage.requestFocus();
         panel(resultPage,true);Dialog opened=panel;
@@ -276,8 +289,11 @@ public class Browser extends Activity {
             List<NexusSearch.Result> results=rows;
             runOnUiThread(()->{
                 if(isFinishing()||isDestroyed()||panel!=opened||!opened.isShowing())return;
-                if(results==null){status.setText("Wikipedia unavailable. Shortcuts still work.");return;}
-                if(results.isEmpty()){status.setText("No Wikipedia matches found.");return;}
+                if(results==null){
+                    status.setText("Could not reach Wikipedia. Check your connection and try again.");
+                    body.addView(action("Retry Nexus Search",14,()->nexusResults(query)));return;
+                }
+                if(results.isEmpty()){status.setText("No Wikipedia results. Try a broader topic or paste the website address.");return;}
                 status.setVisibility(View.GONE);
                 for(NexusSearch.Result item:results)addSearchResult(body,item);
             });
