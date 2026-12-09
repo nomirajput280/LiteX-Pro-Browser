@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS search_quota (month TEXT PRIMARY KEY, used INTEGER NOT NULL CHECK (used >= 0));
