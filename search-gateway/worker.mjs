@@ -1,3 +1,4 @@
+import {assist} from "./assist.mjs";
 // No CORS, no client search API secret, no query logging, no content extraction.
 const LIMIT=800;
 const TOPICS=new Map([['general','general'],['news','news'],['media','general']]);
@@ -5,6 +6,7 @@ const HEADERS={'content-type':'application/json; charset=utf-8','cache-control':
 const out=(status,body)=>new Response(JSON.stringify(body),{status,headers:HEADERS});
 export default {fetch:(req,env)=>handle(req,env)};
 export async function handle(req,env,upstream=fetch,now=new Date()){
+  if(new URL(req.url).pathname==='/assist')return assist(req,env,now);
   if(new URL(req.url).pathname!=='/search')return out(404,{error:'not_found'});
   if(req.method!=='POST')return out(405,{error:'post_required'});
   if(env.PUBLIC_SEARCH_ENABLED!=='true'||!env.TAVILY_API_KEY||!env.QUOTA||!env.SEARCH_RATE)
