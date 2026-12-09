@@ -301,25 +301,37 @@ public class Browser extends Activity {
     }
     private void offerWebSearch(LinearLayout rows,String query,Dialog opened){
         java.net.URI endpoint=NexusWebSearch.endpoint(getPreferences(0).getString(WEB_SEARCH_ENDPOINT,""));
-        if(endpoint==null)return;
+        if(endpoint==null){
+            rows.addView(label("Web search is not connected. Wikipedia below only covers reference topics.",13,muted()));
+            rows.addView(action("Set up a web search provider",14,this::configureWebSearch));
+            return;
+        }
         String origin=NexusWebSearch.origin(endpoint);
-        TextView button=action("Search web via "+origin,16,()->requestWebSearch(rows,query,opened,endpoint));
-        button.setContentDescription("Search web via "+origin);
-        rows.addView(button,new LinearLayout.LayoutParams(-1,dp(48)));
-        rows.addView(label("Only this button sends this query to "+origin+".",13,muted()));
+        rows.addView(label("Choose what to search · sends this query to "+origin+".",13,muted()));
+        LinearLayout options=new LinearLayout(this);rows.addView(options);
+        LinearLayout results=vertical();rows.addView(results);
+        String[] titles={"Web","News","Media links"};
+        String[] topics={"general","news","media"};
+        for(int i=0;i<titles.length;i++){
+            String title=titles[i],topic=topics[i];
+            options.addView(action(title,14,()->requestWebSearch(results,query,opened,endpoint,topic,title)),
+                new LinearLayout.LayoutParams(0,dp(48),1));
+        }
     }
-    private void requestWebSearch(LinearLayout rows,String query,Dialog opened,java.net.URI endpoint){
+    private void requestWebSearch(LinearLayout rows,String query,Dialog opened,java.net.URI endpoint,String topic,String title){
         if(panel!=opened||!opened.isShowing())return;
         rows.removeAllViews();
-        rows.addView(label("Web results via "+NexusWebSearch.origin(endpoint),15,muted()));
-        TextView spinner=label("Searching web…",14,muted());rows.addView(spinner);
+        rows.addView(label(title+" results via "+NexusWebSearch.origin(endpoint),15,muted()));
+        TextView spinner=label("Searching…",14,muted());rows.addView(spinner);
+        if(webSearchTask!=null)webSearchTask.cancel(true);
         webSearchTask=webSearchQueue.submit(()->{
             List<NexusSearch.Result> items;
-            try{items=NexusWebSearch.query(endpoint,query);}catch(Exception unavailable){items=null;}
+            try{items=NexusWebSearch.query(endpoint,query,topic);}catch(Exception unavailable){items=null;}
             List<NexusSearch.Result> result=items;
             runOnUiThread(()->{
                 if(isFinishing()||isDestroyed()||panel!=opened||!opened.isShowing())return;
-                if(result==null){spinner.setText("Web search unavailable. Verify the endpoint supports SearXNG JSON.");return;}
+                if(spinner.getParent()!=rows)return;
+                if(result==null){spinner.setText("Web search unavailable. Check the provider, connection, or usage limit.");return;}
                 if(result.isEmpty()){spinner.setText("No web matches from this provider.");return;}
                 spinner.setVisibility(View.GONE);
                 for(NexusSearch.Result item:result)addSearchResult(rows,item);
@@ -332,7 +344,7 @@ public class Browser extends Activity {
         entry.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
         entry.setText(getPreferences(0).getString(WEB_SEARCH_ENDPOINT,""));
         LinearLayout container=vertical();container.setPadding(dp(20),0,dp(20),0);
-        container.addView(label("Use only a SearXNG server you trust and are allowed to use. The provider can see your submitted queries and IP address. No web queries are sent unless you tap Search web. This provider is not available in private tabs.",14,muted()));
+        container.addView(label("Use a Nexus gateway or SearXNG server you trust and are allowed to use. Your selected provider can see the submitted query and connection details. Web queries are sent only when choosing Web, News or Media links. The provider is off in private tabs. A provider may not support every category.",14,muted()));
         container.addView(entry,new LinearLayout.LayoutParams(-1,dp(52)));
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Web search provider")
                 .setView(container).setPositiveButton("Save provider",null)
