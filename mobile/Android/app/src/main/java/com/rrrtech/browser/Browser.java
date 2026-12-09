@@ -260,23 +260,21 @@ public class Browser extends Activity {
         w.setWebChromeClient(new WebChromeClient(){
             public void onProgressChanged(WebView v,int n){if(v==active&&!homeTabs.contains(v)){progress.setProgress(n);progress.setVisibility(n==100?View.INVISIBLE:View.VISIBLE);}}
         });
-        w.setDownloadListener((link,ua,disposition,mime,bytes)->{
-            final boolean privateTransfer=profiles.containsKey(w);
-            if(!https(link)){message("Only HTTPS file downloads are supported.");return;}
-            String name=URLUtil.guessFileName(link,disposition,mime).replaceAll("[^\\p{L}\\p{N}._ -]","_");
-            new AlertDialog.Builder(this).setTitle("Save download?").setMessage(name+"\n"+Uri.parse(link).getHost()+"\nSaved files remain in Downloads.")
-            .setNegativeButton("Cancel",null).setPositiveButton("Save",(d,i)->{
-                try{
-                    DownloadManager.Request req=new DownloadManager.Request(Uri.parse(link));
-                    req.setTitle(name);req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,name);
-                    req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                    DownloadManager manager=getSystemService(DownloadManager.class);
-                    if(manager==null){message("Downloads are unavailable on this device.");return;}
-                    long id=manager.enqueue(req);
-                    if(!privateTransfer)rememberTransfer(id);
-                    message(privateTransfer?"Download queued. The file persists in Android Downloads.":"Download queued in Nexus Download Center.");
-                }catch(RuntimeException e){message("Download could not be started.");}
-            }).show();
+        w.setDownloadListener((link,ua,disposition,mime,bytes)->
+            confirmDownload(link,disposition,mime,profiles.containsKey(w)));
+        w.setOnLongClickListener(view->{
+            WebView.HitTestResult hit=w.getHitTestResult();
+            if(hit==null)return false;
+            int type=hit.getType();
+            String link=hit.getExtra();
+            if((type!=WebView.HitTestResult.SRC_ANCHOR_TYPE&&type!=WebView.HitTestResult.IMAGE_TYPE)
+                || !downloadLink(link))return false;
+            new AlertDialog.Builder(this).setTitle(type==WebView.HitTestResult.IMAGE_TYPE?"Image":"Link")
+                .setItems(new String[]{"Open","Save to Downloads"},(d,which)->{
+                    if(which==0)navigate(link);
+                    else confirmDownload(link,null,null,profiles.containsKey(w));
+                }).setNegativeButton("Cancel",null).show();
+            return true;
         });
         tabs.add(w);
         if (url == null) homeTabs.add(w);
@@ -794,14 +792,62 @@ public class Browser extends Activity {
             }
         }
     }
+    private boolean downloadLink(String link){
+        if(!https(link)||link.length()>8192)return false;
+        Uri uri=Uri.parse(link);
+        return uri.getUserInfo()==null&&!link.matches("(?s).*\\s.*");
+    }
+    private void enterDownloadLink(){
+        boolean privateTransfer=profiles.containsKey(active);
+        EditText input=newEdit("https://example.com/file.pdf");
+        if(privateTransfer)input.setImeOptions(input.getImeOptions()|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        new AlertDialog.Builder(this).setTitle("Download link")
+            .setMessage("Paste a direct HTTPS file link. Some sites require you to download from their own page.")
+            .setView(input).setNegativeButton("Cancel",null).setPositiveButton("Continue",(d,i)->
+                confirmDownload(input.getText().toString().trim(),null,null,privateTransfer)).show();
+    }
+    private String downloadFileName(String link,String disposition,String mime){
+        String name=URLUtil.guessFileName(link,disposition,mime).replaceAll("[^\\p{L}\\p{N}._ -]","_").replaceFirst("^\\.+","");
+        if(name.isEmpty()||name.trim().isEmpty())return "Nexus-download";
+        if(name.length()<=100)return name;
+        int dot=name.lastIndexOf('.');
+        String extension=dot>0&&name.length()-dot<=16?name.substring(dot):"";
+        return name.substring(0,100-extension.length()).trim()+extension;
+    }
+    private void confirmDownload(String link,String disposition,String mime,boolean privateTransfer){
+        if(!downloadLink(link)){message("Enter a direct HTTPS file link without sign-in details.");return;}
+        String name=downloadFileName(link,disposition,mime);
+        new AlertDialog.Builder(this).setTitle("Save download?")
+            .setMessage(name+"\n"+Uri.parse(link).getHost()+"\nFiles remain in Android Downloads.")
+            .setNegativeButton("Cancel",null)
+            .setNeutralButton("Unmetered only",(d,i)->enqueueDownload(link,name,mime,privateTransfer,true))
+            .setPositiveButton("Save",(d,i)->enqueueDownload(link,name,mime,privateTransfer,false)).show();
+    }
+    private void enqueueDownload(String link,String name,String mime,boolean privateTransfer,boolean unmeteredOnly){
+        try{
+            DownloadManager manager=getSystemService(DownloadManager.class);
+            if(manager==null){message("Downloads are unavailable on this device.");return;}
+            DownloadManager.Request req=new DownloadManager.Request(Uri.parse(link));
+            req.setTitle(name);
+            req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,name);
+            if(mime!=null&&!mime.isEmpty()&&!mime.contains("\r")&&!mime.contains("\n"))req.setMimeType(mime);
+            req.setAllowedOverMetered(!unmeteredOnly);
+            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            long id=manager.enqueue(req);
+            if(!privateTransfer)rememberTransfer(id);
+            message(privateTransfer?"Download queued. The file persists in Android Downloads.":"Download queued in Nexus Download Center.");
+        }catch(RuntimeException e){message("Download could not be started.");}
+    }
     private void downloads(){
         LinearLayout parent=vertical();parent.setBackgroundColor(paper());parent.setPadding(dp(15),dp(10),dp(15),dp(10));
         parent.addView(action("‹     Download Center",21,this::dismissPanel));
         LinearLayout actions=new LinearLayout(this);parent.addView(actions);
         TextView refresh=action("Refresh",14,this::downloads);
         TextView all=action("Android Downloads",14,this::systemDownloads);
+        TextView link=action("Download link",14,this::enterDownloadLink);
         actions.addView(refresh,new LinearLayout.LayoutParams(0,dp(48),1));
         actions.addView(all,new LinearLayout.LayoutParams(0,dp(48),1));
+        actions.addView(link,new LinearLayout.LayoutParams(0,dp(48),1));
         TextView hint=label("Regular Nexus downloads appear here. Files may also appear in Android Downloads.",13,muted());
         hint.setPadding(dp(8),dp(8),dp(8),dp(12));parent.addView(hint);
         ScrollView scroll=new ScrollView(this);parent.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
