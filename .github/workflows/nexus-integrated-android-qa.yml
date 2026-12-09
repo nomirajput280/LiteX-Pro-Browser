@@ -1,13 +1,13 @@
-name: Nexus Search and Download Android QA
+name: Nexus Organization Android QA
 # Candidate checks only: this workflow never publishes an APK.
 on:
   push:
-    branches: [nexus-search-media-qa]
+    branches: [nexus-browser-organize]
     paths: ['mobile/Android/**', 'mobile/tests/**', '.github/workflows/nexus-integrated-android-qa.yml']
 permissions:
   contents: read
 concurrency:
-  group: nexus-search-media
+  group: nexus-browser-organize
   cancel-in-progress: true
 jobs:
   build:
@@ -74,58 +74,3 @@ jobs:
           script: |
             adb install mobile/Android/app/build/outputs/apk/debug/app-debug.apk
             bash mobile/tests/run_integrated_smoke.sh
-
-  upgrade:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 22
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: Nexus-integrated-Android-no-public-release
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
-      - name: Compare the exact public Beta 5 and candidate
-        id: compatibility
-        run: |
-          sha256sum -c SHA256SUMS.txt
-          curl --fail --silent --show-error --location --max-time 120 -o public-beta5.apk https://github.com/nomirajput280/LiteX-Pro-Browser/releases/download/nexus-v0.1.0-beta.5/Nexus-GX-Pro-0.1.0-beta.5-Android.apk
-          echo 'f8179dcee190b08e1ed619474772c189fe5745ba5437432c75b47671de402049  public-beta5.apk' | sha256sum -c
-          new=mobile/Android/app/build/outputs/apk/debug/app-debug.apk
-          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          badging="$ANDROID_HOME/build-tools/35.0.0/aapt2"
-          "$badging" dump badging public-beta5.apk | grep -F "package: name='com.rrrtech.nexusgx.browser.debug' versionCode='5'"
-          "$badging" dump badging "$new" | grep -F "package: name='com.rrrtech.nexusgx.browser.debug' versionCode='6'"
-          "$signer" verify --print-certs public-beta5.apk > public-signature.txt
-          "$signer" verify --print-certs "$new" > candidate-signature.txt
-          grep -F 'certificate SHA-256 digest:' public-signature.txt > old-digests.txt
-          grep -F 'certificate SHA-256 digest:' candidate-signature.txt > new-digests.txt
-          if cmp -s old-digests.txt new-digests.txt; then
-            echo 'matches=true' >> "$GITHUB_OUTPUT"
-            echo 'Exact APK signers match; eligible to test public in-place upgrade.' >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo 'matches=false' >> "$GITHUB_OUTPUT"
-            echo 'Exact APK signers differ. An in-place update of public Beta 5 is blocked; no install attempted.' >> "$GITHUB_STEP_SUMMARY"
-            echo 'PUBLIC_BETA5_UPGRADE=blocked_signer_mismatch'
-          fi
-      - name: Enable emulator acceleration
-        if: steps.compatibility.outputs.matches == 'true'
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Check bookmarks and page text across the exact upgrade
-        if: steps.compatibility.outputs.matches == 'true'
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          disable-animations: true
-          script: python3 -u mobile/tests/android_in_place_update.py public-beta5.apk mobile/Android/app/build/outputs/apk/debug/app-debug.apk

@@ -67,7 +67,11 @@ final class SourceIndex {
         for(String word:input.split(" "))if(word.length()>=2&&!word.matches("[0-9]+")&&!SKIP.contains(word))s.add(word);
         return s;
     }
-    List<Page> search(String phrase){
+    List<Page> search(String phrase){return search(phrase,"");}
+    List<Page> search(String phrase,String topic){
+        return search(phrase,topic,Collections.emptySet());
+    }
+    List<Page> search(String phrase,String topic,Set<String> excludedUrls){
         List<Page> result=new ArrayList<>();
         if(phrase==null||phrase.isEmpty()||phrase.length()>240)return result;
         String q=norm(phrase),requested=episode(q);
@@ -75,6 +79,7 @@ final class SourceIndex {
         if(terms.isEmpty())return result;
         Map<Page,Integer> scores=new LinkedHashMap<>();
         for(Page p:pages){
+            if((!topic.isEmpty()&&!p.topic.equalsIgnoreCase(topic))||excludedUrls.contains(p.url))continue;
             String name=norm(p.title),metadata=norm(p.aliases+" "+p.topic),specific=episode(name);
             if(!specific.isEmpty()&&!requested.isEmpty()&&!specific.equals(requested))continue;
             if(!specific.isEmpty()&&!requested.isEmpty()){

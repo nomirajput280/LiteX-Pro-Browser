@@ -287,15 +287,22 @@ public class Browser extends Activity {
                 addSearchResult(body,new NexusSearch.Result(SITES[k],Uri.parse(URLS[k]).getHost(),URLS[k]));
             }
         }
-        List<SourceIndex.Page> directory=ownedSearchIndex().search(query);
-        directory.removeIf(item->shownUrls.contains(item.url));
-        if(!directory.isEmpty()){
-            body.addView(label("Nexus Index · official sources",16,muted()));
-            for(SourceIndex.Page item:directory)
-                addSearchResult(body,new NexusSearch.Result(item.title,item.topic+" · "+item.detail,item.url));
-        }else{
-            body.addView(label("No match in the local Nexus Index yet.",13,muted()));
-        }
+        SourceIndex localIndex=ownedSearchIndex();
+        List<SourceIndex.Page> directory=localIndex.search(query,"",shownUrls);
+        body.addView(label("Nexus Index · official sources",16,muted()));
+        LinearLayout localRows=vertical();
+        TextView sourceFilter=action("Sources: All",14,()->{});
+        sourceFilter.setOnClickListener(v->{
+            final String[] categories={"All","Media","Audio","News","Books","Learning","Maps","Reference"};
+            new AlertDialog.Builder(this).setTitle("Filter local sources")
+                .setItems(categories,(dialog,which)->{
+                    sourceFilter.setText("Sources: "+categories[which]);
+                    showLocalSources(localRows,localIndex.search(query,which==0?"":categories[which],shownUrls));
+                }).setNegativeButton("Cancel",null).show();
+        });
+        body.addView(sourceFilter,new LinearLayout.LayoutParams(-1,dp(46)));
+        body.addView(localRows);
+        showLocalSources(localRows,directory);
         LinearLayout webRows=vertical();body.addView(webRows);
         LinearLayout referenceRows=vertical();body.addView(referenceRows);
         resultPage.setFocusableInTouchMode(true);resultPage.requestFocus();
@@ -308,6 +315,15 @@ public class Browser extends Activity {
             if(!found&&directory.isEmpty())searchWikipedia(referenceRows,query,opened);
             else referenceRows.addView(action("Search Wikipedia references",14,()->searchWikipedia(referenceRows,query,opened)));
         }else referenceRows.addView(label("Private tabs use local Nexus results only.",13,muted()));
+    }
+    private void showLocalSources(LinearLayout rows,List<SourceIndex.Page> matches){
+        rows.removeAllViews();
+        if(matches.isEmpty()){
+            rows.addView(label("No local Nexus results for this filter.",13,muted()));
+            return;
+        }
+        for(SourceIndex.Page item:matches)
+            addSearchResult(rows,new NexusSearch.Result(item.title,item.topic+" · "+item.detail,item.url));
     }
     private void searchWikipedia(LinearLayout body,String query,Dialog opened){
         if(panel!=opened||!opened.isShowing())return;
@@ -1282,6 +1298,16 @@ public class Browser extends Activity {
                     .setNegativeButton("Cancel",null).show();
             }).setNegativeButton("Close",null).show();
     }
+    private static final String[] DOWNLOAD_FILTER_NAMES={"All","Active","Saved","Failed"};
+    private int downloadFilter=0;
+    private boolean matchesDownloadFilter(int status){
+        switch(downloadFilter){
+            case 1:return status==DownloadManager.STATUS_PENDING||status==DownloadManager.STATUS_RUNNING||status==DownloadManager.STATUS_PAUSED;
+            case 2:return status==DownloadManager.STATUS_SUCCESSFUL;
+            case 3:return status==DownloadManager.STATUS_FAILED;
+            default:return true;
+        }
+    }
     private void downloads(){
         LinearLayout parent=vertical();parent.setBackgroundColor(paper());parent.setPadding(dp(15),dp(10),dp(15),dp(10));
         parent.addView(action("‹     Download Center",21,this::dismissPanel));
@@ -1292,7 +1318,13 @@ public class Browser extends Activity {
         actions.addView(refresh,new LinearLayout.LayoutParams(0,dp(48),1));
         actions.addView(all,new LinearLayout.LayoutParams(0,dp(48),1));
         actions.addView(link,new LinearLayout.LayoutParams(0,dp(48),1));
-        parent.addView(action("Download tools",14,this::mediaDownloadTools),new LinearLayout.LayoutParams(-1,dp(42)));
+        LinearLayout tools= new LinearLayout(this);parent.addView(tools);
+        tools.addView(action("Download tools",14,this::mediaDownloadTools),new LinearLayout.LayoutParams(0,dp(48),1));
+        tools.addView(action("Status: "+DOWNLOAD_FILTER_NAMES[downloadFilter],14,()->
+            new AlertDialog.Builder(this).setTitle("Filter downloads")
+                .setSingleChoiceItems(DOWNLOAD_FILTER_NAMES,downloadFilter,(dialog,which)->{
+                    downloadFilter=which;dialog.dismiss();downloads();
+                }).setNegativeButton("Cancel",null).show()),new LinearLayout.LayoutParams(0,dp(48),1));
         TextView hint=label("Android continues queued transfers in the background and retries when possible. Some servers do not allow resuming. Files remain in Android Downloads.",13,muted());
         hint.setPadding(dp(8),dp(8),dp(8),dp(12));parent.addView(hint);
         ScrollView scroll=new ScrollView(this);parent.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
@@ -1329,6 +1361,11 @@ public class Browser extends Activity {
                 if(results.isEmpty()){rows.addView(label("No recent Nexus downloads. Older files may be in Android Downloads.",14,muted()));return;}
                 ArrayList<Transfer> ordered=new ArrayList<>();
                 for(long id:ids){Transfer t=results.get(id);if(t!=null)ordered.add(t);}
+                ordered.removeIf(t->!matchesDownloadFilter(t.status));
+                if(ordered.isEmpty()){
+                    rows.addView(label("No downloads match this status.",14,muted()));
+                    return;
+                }
                 if(downloadSort==1)ordered.sort(Comparator.comparing(t->t.title,String.CASE_INSENSITIVE_ORDER));
                 if(downloadSort==2)ordered.sort(Comparator.comparingLong((Transfer t)->t.total).reversed());
                 for(Transfer t:ordered){

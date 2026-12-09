@@ -160,7 +160,13 @@ def check_owned_index():
     node("content-desc", "Search", tap=True)
     node("text", "Nexus Index · official sources")
     node("text", "Sultan Muhammad Fateh · Season 4 Episode 92 (TRT 1)")
-    print("Nexus Android displays the official episode link from its built-in index.")
+    node("text", "Sources: All", tap=True)
+    node("text", "Audio", tap=True)
+    node("text", "No local Nexus results for this filter.")
+    node("text", "Sources: Audio", tap=True)
+    node("text", "Media", tap=True)
+    node("text", "Sultan Muhammad Fateh · Season 4 Episode 92 (TRT 1)")
+    print("Nexus Android displays the official episode and filters results locally.")
 
 if __name__ == "__main__":
     phase = os.environ.get("NEXUS_SMOKE_PHASE", "all")

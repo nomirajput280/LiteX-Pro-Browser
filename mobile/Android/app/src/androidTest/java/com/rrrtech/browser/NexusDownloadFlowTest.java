@@ -100,5 +100,11 @@ public class NexusDownloadFlowTest {
         choose("Refresh");
         await(By.text("Open file"));
         await(By.text("File options"));
+        choose("Status: All");
+        choose("Saved");
+        await(By.text("Open file"));
+        choose("Status: Saved");
+        choose("Active");
+        await(By.text("No downloads match this status."));
     }
 }
