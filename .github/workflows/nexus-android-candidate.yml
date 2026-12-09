@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phase: [search, core]
+        phase: [search, missing, core]
     steps:
       - uses: actions/checkout@v4
         with:
