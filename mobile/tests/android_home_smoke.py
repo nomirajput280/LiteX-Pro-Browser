@@ -86,6 +86,34 @@ node("content-desc", "Home", tap=True)
 node("text", "Nexus GX Pro")
 print("HTTPS page, Fit page, saved text-size choice and Read later save/remove checked.")
 
+
+# Download a small published checksum file, rather than an executable or media stream.
+asset = ("https://github.com/nomirajput280/LiteX-Pro-Browser/releases/download/"
+         "nexus-v0.1.0-beta.4/SHA256SUMS.txt")
+node("content-desc", "Downloads", tap=True)
+node("text", "Download link", tap=True)
+node("class", "android.widget.EditText", tap=True)
+adb("shell", "input", "text", asset)
+node("text", "Continue", tap=True)
+node("text", "Save download?")
+node("text", "Unmetered only")
+node("text", "Save", tap=True)
+for attempt in range(10):
+    time.sleep(2)
+    node("text", "Refresh", tap=True)
+    try:
+        saved = adb("shell", "cat", "/sdcard/Download/SHA256SUMS.txt")
+        if saved.startswith("ed0791007f6b5ce6fbd15e8764250399ca1987e68ef6b965867d3aea3f4a2735  "):
+            break
+    except subprocess.CalledProcessError:
+        pass
+else:
+    raise AssertionError("Public download did not return the expected file")
+node("text", "Open file")
+adb("shell", "input", "keyevent", "4")
+node("text", "Nexus GX Pro")
+print("Direct download saved the expected public checksum file and can be opened from the Download Center.")
+
 node("content-desc", "Noor360 Pro", tap=True)
 node("text", "https://noor360.pro/")
 node("content-desc", "Home", tap=True)
