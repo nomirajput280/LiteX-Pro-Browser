@@ -1,4 +1,5 @@
 name: Nexus Search and Download Android QA
+# Candidate checks only: this workflow never publishes an APK.
 on:
   push:
     branches: [nexus-search-media-qa]
