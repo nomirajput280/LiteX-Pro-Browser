@@ -35,7 +35,7 @@ jobs:
           test -s "$aab"
           "$build_tools/aapt2" dump badging "$apk" > release-badging.txt
           grep -F "package: name='com.rrrtech.nexusgx.browser' versionCode='6'" release-badging.txt
-          grep -F "sdkVersion:'29'" release-badging.txt
+          grep -E "^(sdkVersion|minSdkVersion):[[:space:]]*'29'$" release-badging.txt || { cat release-badging.txt; exit 1; }
           if grep -q '^application-debuggable' release-badging.txt; then
             echo 'Unexpected debuggable release APK'; exit 1
           fi
