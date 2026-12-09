@@ -245,6 +245,14 @@ public class Browser extends Activity {
         android.view.inputmethod.InputMethodManager keyboard=getSystemService(android.view.inputmethod.InputMethodManager.class);
         if(keyboard!=null)keyboard.hideSoftInputFromWindow(address.getWindowToken(),0);
     }
+    private SourceIndex ownedSearchIndex;
+    private SourceIndex ownedSearchIndex(){
+        if(ownedSearchIndex==null)try{
+            ownedSearchIndex=SourceIndex.parse(new java.io.InputStreamReader(getAssets().open("nexus-index.tsv"),
+                java.nio.charset.StandardCharsets.UTF_8));
+        }catch(IOException unavailable){ownedSearchIndex=SourceIndex.empty();}
+        return ownedSearchIndex;
+    }
     private void nexusResults(String query){
         if(active==null||query.isEmpty())return;
         if(query.length()>NexusSearch.MAX_QUERY){message("Search is limited to 240 characters.");return;}
@@ -276,6 +284,14 @@ public class Browser extends Activity {
                 if(!found){body.addView(label("Nexus shortcuts",15,muted()));found=true;}
                 addSearchResult(body,new NexusSearch.Result(SITES[k],Uri.parse(URLS[k]).getHost(),URLS[k]));
             }
+        }
+        List<SourceIndex.Page> directory=ownedSearchIndex().search(query);
+        if(!directory.isEmpty()){
+            body.addView(label("Nexus Index · official sources",16,muted()));
+            for(SourceIndex.Page item:directory)
+                addSearchResult(body,new NexusSearch.Result(item.title,item.topic+" · "+item.detail,item.url));
+        }else{
+            body.addView(label("No match in the local Nexus Index yet.",13,muted()));
         }
         LinearLayout webRows=vertical();body.addView(webRows);
         body.addView(label("Wikipedia references · query sent to Wikipedia",14,muted()));
