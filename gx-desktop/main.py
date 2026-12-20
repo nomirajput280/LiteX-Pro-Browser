@@ -290,4 +290,11 @@ if __name__=='__main__':
     if '--verify-renderer' in sys.argv:
         from verify_windows import verify
         verify(app, window)
-    sys.exit(app.exec())
+    result=app.exec()
+    from PyQt6 import sip
+    for view in window.findChildren(QWebEngineView):
+        if not sip.isdeleted(view):
+            sip.delete(view)
+    window.db.conn.close()
+    sip.delete(window)
+    sys.exit(result)
