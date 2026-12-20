@@ -1,0 +1,45 @@
+name: GX Windows installer QA
+on:
+  workflow_dispatch:
+  push:
+    branches: [gx-android-beta-6]
+    paths: ['gx-desktop/**', '.github/workflows/gx-windows.yml']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: gx-desktop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt pyinstaller
+      - run: python test_gx.py
+      - run: python -m PyInstaller --noconfirm --onedir --windowed --name GXBrowser main.py
+      - name: Package per-user installer
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" setup.iss
+      - name: Test installed browser and uninstaller
+        run: |
+          $installer = "output\GX-Browser-Beta-Windows-x64.exe"
+          $p = Start-Process $installer -ArgumentList '/VERYSILENT /NORESTART' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw 'Installation failed' }
+          $dir = "$env:LOCALAPPDATA\Programs\Nexora\GXBrowserBeta"
+          $app = Start-Process "$dir\GXBrowser.exe" -ArgumentList '--verify-renderer' -PassThru
+          if (-not $app.WaitForExit(60000)) { $app.Kill(); throw 'Renderer timed out' }
+          if ($app.ExitCode -ne 0) { throw 'Renderer failed' }
+          $u = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /NORESTART' -PassThru -Wait
+          if ($u.ExitCode -ne 0 -or (Test-Path "$dir\GXBrowser.exe")) { throw 'Uninstall failed' }
+          (Get-FileHash $installer -Algorithm SHA256).Hash | Out-File output/SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GX-Windows-unsigned-test
+          path: gx-desktop/output/
+          if-no-files-found: error

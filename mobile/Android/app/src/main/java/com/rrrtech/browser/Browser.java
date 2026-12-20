@@ -277,12 +277,13 @@ public class Browser extends Activity {
                 addSearchResult(body,new NexusSearch.Result(SITES[k],Uri.parse(URLS[k]).getHost(),URLS[k]));
             }
         }
-        body.addView(label("Wikipedia references · query sent to Wikipedia",14,muted()));
+        body.addView(label(privateSearch?"Private search · choose a provider above":"Wikipedia references · query sent to Wikipedia",14,muted()));
         TextView status=label("Searching…",14,muted());body.addView(status);
         resultPage.setFocusableInTouchMode(true);resultPage.requestFocus();
         panel(resultPage,true);Dialog opened=panel;
         opened.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         if(searchTask!=null)searchTask.cancel(true);
+        if(privateSearch){status.setVisibility(View.GONE);return;}
         searchTask=searchQueue.submit(()->{
             List<NexusSearch.Result> rows;
             try{rows=NexusSearch.reference(query);}catch(Exception unavailable){rows=null;}
