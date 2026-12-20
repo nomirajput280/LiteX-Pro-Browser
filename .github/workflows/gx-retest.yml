@@ -1,0 +1,43 @@
+name: Verify staged GX Android beta 6
+on:
+  push:
+    branches: [gx-android-beta-6]
+    paths: ['.github/workflows/gx-retest.yml', 'gx-qa/retest.py']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        phase: [downloads, noor]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: GX-Android-staged-test-only
+          run-id: 50587973333
+          github-token: ${{ github.token }}
+      - run: echo 'b33d30d1c50ea183b6517f464b829f09725c89d6e01c1cc385c0cdc9dd25b481  mobile/Android/app/build/outputs/apk/debug/app-debug.apk' | sha256sum -c -
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          ram-size: 3072M
+          heap-size: 512M
+          cores: 2
+          arch: x86_64
+          disable-animations: true
+          script: |
+            adb install mobile/Android/app/build/outputs/apk/debug/app-debug.apk
+            NEXUS_SMOKE_PHASE=${{ matrix.phase }} python3 -u gx-qa/retest.py
