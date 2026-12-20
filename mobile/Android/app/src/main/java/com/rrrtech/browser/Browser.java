@@ -59,10 +59,11 @@ public class Browser extends Activity {
     private ProgressBar progress;
     private WebView active;
     private boolean blockImages;
-    private static final String[] ENGINES = {"Google", "Bing", "DuckDuckGo", "Brave", "Yahoo", "Ecosia", "Yandex", "Nexus"};
+    private volatile boolean shields;
+    private static final String[] ENGINES = {"Google", "Bing", "DuckDuckGo", "Brave", "Yahoo", "Ecosia", "Yandex", "GX"};
     private static final String[] SEARCH = {"https://www.google.com/search?q=", "https://www.bing.com/search?q=", "https://duckduckgo.com/?q=", "https://search.brave.com/search?q=", "https://search.yahoo.com/search?p=", "https://www.ecosia.org/search?q=", "https://yandex.com/search/?text="};
-    private static final String[] SITES = {"Google", "YouTube", "AI Markaz", "Noor360 Pro", "Facebook", "Instagram", "TikTok", "X", "Reddit", "Wikipedia", "ChatGPT", "Perplexity", "Amazon"};
-    private static final String[] URLS = {"https://www.google.com", "https://www.youtube.com", "https://aimarkaz.xyz", "https://noor360.pro/", "https://www.facebook.com", "https://www.instagram.com", "https://www.tiktok.com", "https://x.com", "https://www.reddit.com", "https://www.wikipedia.org", "https://chatgpt.com", "https://www.perplexity.ai", "https://www.amazon.com"};
+    private static final String[] SITES = {"Google", "YouTube", "Nexora AI", "Noor360 Pro", "Facebook", "Instagram", "TikTok", "X", "Reddit", "Wikipedia", "ChatGPT", "Perplexity", "Amazon", "WhatsApp", "AI Markaz"};
+    private static final String[] URLS = {"https://www.google.com", "https://www.youtube.com", "https://ai.nexoratech.xyz/", "https://noor360.pro/", "https://www.facebook.com", "https://www.instagram.com", "https://www.tiktok.com", "https://x.com", "https://www.reddit.com", "https://www.wikipedia.org", "https://chatgpt.com", "https://www.perplexity.ai", "https://www.amazon.com", "https://web.whatsapp.com/", "https://aimarkaz.xyz/"};
     private static final int NEXUS_ENGINE = ENGINES.length-1;
     private final java.util.concurrent.ExecutorService searchQueue=java.util.concurrent.Executors.newSingleThreadExecutor();
     private java.util.concurrent.Future<?> searchTask;
@@ -73,6 +74,7 @@ public class Browser extends Activity {
     private PlayUpdates playUpdates;
     public void onCreate(Bundle state) {
         super.onCreate(state);
+        shields = getPreferences(0).getBoolean("gx_shields", true);
         playUpdates = new PlayUpdates(this, () -> open(false,"https://github.com/nomirajput280/LiteX-Pro-Browser/releases"));
         blockImages = getPreferences(0).getBoolean("lite", false);
         night = getPreferences(0).getBoolean("night", false);
@@ -171,7 +173,7 @@ public class Browser extends Activity {
                 night?new int[]{0xff14212c,0xff14212c,0xff223944}:new int[]{0xfff4f6f9,0xfff8f9fb,0xfff3e6d3,0xffe7eef6}));
         LinearLayout body=vertical();body.setPadding(dp(16),0,dp(16),dp(14));scroll.addView(body);
         gap(body,Math.max(36,Math.min(126,getResources().getConfiguration().screenHeightDp/7)));
-        TextView word=label("Nexus GX Pro",32,ink());word.setGravity(Gravity.CENTER);word.setTypeface(Typeface.create("sans-serif-light",Typeface.NORMAL));
+        TextView word=label("GX Browser",32,ink());word.setGravity(Gravity.CENTER);word.setTypeface(Typeface.create("sans-serif-light",Typeface.NORMAL));
         body.addView(word);gap(body,privateMode?18:28);
         if(privateMode){
             TextView privacy=label("Incognito · Browsing history and tabs are not saved.",14,muted());privacy.setGravity(Gravity.CENTER);body.addView(privacy);gap(body,16);
@@ -242,9 +244,9 @@ public class Browser extends Activity {
         LinearLayout resultPage=vertical();
         resultPage.setBackgroundColor(paper());
         resultPage.setPadding(dp(16),dp(5),dp(16),dp(12));
-        resultPage.addView(action("‹     Nexus Search",22,this::dismissPanel));
+        resultPage.addView(action("‹     GX Search",22,this::dismissPanel));
         LinearLayout form=new LinearLayout(this);resultPage.addView(form);
-        EditText input=newEdit("Search with Nexus");input.setText(query);
+        EditText input=newEdit("Search with GX");input.setText(query);
         if(privateSearch)input.setImeOptions(input.getImeOptions()|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         form.addView(input,new LinearLayout.LayoutParams(0,dp(50),1));
         Runnable resubmit=()->nexusResults(input.getText().toString().trim());
@@ -256,11 +258,22 @@ public class Browser extends Activity {
         ScrollView scroll=new ScrollView(this);
         resultPage.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout body=vertical();scroll.addView(body);
+        LinearLayout providers=new LinearLayout(this);
+        body.addView(providers);
+        for(int provider : new int[]{0,1,2}){
+            final int id=provider;
+            providers.addView(action(ENGINES[id],13,()->{
+                String term=input.getText().toString().trim();
+                if(term.isEmpty()||term.length()>NexusSearch.MAX_QUERY){message("Enter 1–240 characters.");return;}
+                dismissPanel();
+                navigate(SEARCH[id]+Uri.encode(term));
+            }),new LinearLayout.LayoutParams(0,dp(48),1));
+        }
         String needle=query.toLowerCase(Locale.ROOT);
         boolean found=false;
         for(int k=0;k<SITES.length;k++){
             if(SITES[k].toLowerCase(Locale.ROOT).contains(needle)||URLS[k].toLowerCase(Locale.ROOT).contains(needle)){
-                if(!found){body.addView(label("Nexus shortcuts",15,muted()));found=true;}
+                if(!found){body.addView(label("GX shortcuts",15,muted()));found=true;}
                 addSearchResult(body,new NexusSearch.Result(SITES[k],Uri.parse(URLS[k]).getHost(),URLS[k]));
             }
         }
@@ -310,6 +323,13 @@ public class Browser extends Activity {
         w.setInitialScale(0);
         settings.setBlockNetworkImage(blockImages);
         w.setWebViewClient(new WebViewClient(){
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                if (shields && GxShield.blocks(request.getUrl().getHost(), request.isForMainFrame())) {
+                    return new WebResourceResponse("text/plain", "UTF-8", 204, "No Content",
+                        java.util.Collections.emptyMap(), new java.io.ByteArrayInputStream(new byte[0]));
+                }
+                return null;
+            }
             public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return !https(r.getUrl().toString());}
             public void onPageStarted(WebView v,String url,Bitmap icon){
                 overviewScale.remove(v);
@@ -433,7 +453,7 @@ public class Browser extends Activity {
         }
     }
     private String tabTitle(WebView w){
-        if(homeTabs.contains(w))return "Nexus Home";
+        if(homeTabs.contains(w))return "GX Home";
         if(pendingTabs.containsKey(w))return Uri.parse(pendingTabs.get(w)).getHost();
         return w.getTitle()==null||w.getTitle().isEmpty()?"Loading":w.getTitle();
     }
@@ -526,7 +546,7 @@ public class Browser extends Activity {
         panel(bg,false);return card;
     }
     private void menu(){
-        LinearLayout card=sheet("Nexus GX Pro");
+        LinearLayout card=sheet("GX Browser");
         LinearLayout first=new LinearLayout(this);card.addView(first);
         tile(first,"☆","Bookmarks",ACCENTS[0],()->{dismissPanel();library("bookmarks");});
         tile(first,"◷","History",ACCENTS[1],()->{dismissPanel();library("history");});
@@ -691,6 +711,12 @@ public class Browser extends Activity {
         setting(rows,"Check for updates",()->{dismissPanel();playUpdates.check(true);});
         setting(rows,"Set as default browser",this::defaultBrowser);
         setting(rows,"VPN settings",this::vpnSettings);
+        setting(rows,shields?"Block ads & trackers · On":"Block ads & trackers · Off",()->{
+            shields=!shields;
+            getPreferences(0).edit().putBoolean("gx_shields",shields).apply();
+            if(webPage())active.reload();
+            settingsPanel();
+        });
         setting(rows,blockImages?"Speed mode · On":"Speed mode · Off",()->{toggleImages();settingsPanel();});
         setting(rows,getPreferences(0).getBoolean(RESTORE,false)?"Restore tabs · On":"Restore tabs · Off",()->{dismissPanel();toggleSessionRestore();});
         setting(rows,"Downloads",this::downloads);
@@ -701,7 +727,7 @@ public class Browser extends Activity {
         setting(rows,"Read later",()->{dismissPanel();readingList();});
         setting(rows,"Manage shortcuts",()->{dismissPanel();manageShortcuts();});
         setting(rows,"Clear browsing history",this::clearHistory);
-        setting(rows,"About Nexus",()->new AlertDialog.Builder(this).setTitle("Nexus GX Pro").setMessage("RRR Tech Limited\nAndroid preview · based on Android System WebView").setPositiveButton("OK",null).show());
+        setting(rows,"About GX",()->new AlertDialog.Builder(this).setTitle("GX Browser").setMessage("Powered by Nexora Tech\nAndroid preview · based on Android System WebView").setPositiveButton("OK",null).show());
         panel(content,true);
     }
     private void setting(LinearLayout rows,String title,Runnable action){
@@ -712,13 +738,13 @@ public class Browser extends Activity {
     private void defaultBrowser(){
         RoleManager manager=getSystemService(RoleManager.class);
         if(manager==null||!manager.isRoleAvailable(RoleManager.ROLE_BROWSER)){message("Default browser settings are unavailable.");return;}
-        if(manager.isRoleHeld(RoleManager.ROLE_BROWSER)){message("Nexus is already your default browser.");return;}
+        if(manager.isRoleHeld(RoleManager.ROLE_BROWSER)){message("GX is already your default browser.");return;}
         systemSettings(manager.createRequestRoleIntent(RoleManager.ROLE_BROWSER));
     }
     private void systemSettings(Intent intent){try{startActivity(intent);}catch(ActivityNotFoundException e){message("This setting is unavailable on your device.");}}
     private void vpnSettings(){
         new AlertDialog.Builder(this).setTitle("Android VPN settings")
-            .setMessage("Nexus does not operate a VPN or route your traffic. You can manage a VPN you already use in Android Settings.")
+            .setMessage("GX does not operate a VPN or route your traffic. You can manage a VPN you already use in Android Settings.")
             .setNegativeButton("Cancel",null).setPositiveButton("Open settings",(d,i)->systemSettings(new Intent(Settings.ACTION_VPN_SETTINGS))).show();
     }
     private void themes(){
@@ -742,7 +768,7 @@ public class Browser extends Activity {
         .setNegativeButton("Cancel",null).setPositiveButton("Clear",(a,b)->{getPreferences(0).edit().remove("history").apply();if(homeTabs.contains(active))show(active);}).show();}
     private void dataUsage(){
         int uid=android.os.Process.myUid();long received=TrafficStats.getUidRxBytes(uid),sent=TrafficStats.getUidTxBytes(uid);
-        String value=received<0||sent<0?"Data statistics are unavailable on this device.":String.format(Locale.getDefault(),"Received: %.1f MB\nSent: %.1f MB\n\nNexus totals since this device restarted, across Wi-Fi and mobile data.",received/1000000.0,sent/1000000.0);
+        String value=received<0||sent<0?"Data statistics are unavailable on this device.":String.format(Locale.getDefault(),"Received: %.1f MB\nSent: %.1f MB\n\nGX totals since this device restarted, across Wi-Fi and mobile data.",received/1000000.0,sent/1000000.0);
         new AlertDialog.Builder(this).setTitle("Data usage").setMessage(value).setPositiveButton("OK",null).show();
     }
     private void notes(){
@@ -788,7 +814,7 @@ public class Browser extends Activity {
         float scale=Math.min(1f,1600f/Math.max(page.getWidth(),page.getHeight()));
         Bitmap bitmap=Bitmap.createBitmap(Math.max(1,(int)(page.getWidth()*scale)),Math.max(1,(int)(page.getHeight()*scale)),Bitmap.Config.ARGB_8888);
         Canvas canvas=new Canvas(bitmap);canvas.scale(scale,scale);page.draw(canvas);
-        new Thread(()->{try{exportDownload("Nexus-screenshot-"+System.currentTimeMillis()+".png","image/png",out->bitmap.compress(Bitmap.CompressFormat.PNG,100,out));}
+        new Thread(()->{try{exportDownload("GX-screenshot-"+System.currentTimeMillis()+".png","image/png",out->bitmap.compress(Bitmap.CompressFormat.PNG,100,out));}
             finally{bitmap.recycle();}},"nexus-screenshot").start();
     }
     private void savePage(){
@@ -796,7 +822,7 @@ public class Browser extends Activity {
         new AlertDialog.Builder(this).setTitle("Save page offline?")
             .setMessage("This saves an MHTML copy in Downloads. It may contain content or account details visible on the page.")
             .setNegativeButton("Cancel",null).setPositiveButton("Save",(d,i)->{
-                String name="Nexus-page-"+System.currentTimeMillis()+".mht";File temp=new File(getCacheDir(),name);
+                String name="GX-page-"+System.currentTimeMillis()+".mht";File temp=new File(getCacheDir(),name);
                 active.saveWebArchive(temp.getAbsolutePath(),false,result->{
                     if(result==null){message("Page could not be saved.");return;}
                     new Thread(()->{try{exportDownload(name,"multipart/related",out->{
@@ -811,7 +837,7 @@ public class Browser extends Activity {
         try{
             ContentValues values=new ContentValues();
             values.put(MediaStore.MediaColumns.DISPLAY_NAME,name);values.put(MediaStore.MediaColumns.MIME_TYPE,mime);
-            values.put(MediaStore.MediaColumns.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS+"/Nexus");
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS+"/GX");
             values.put(MediaStore.MediaColumns.IS_PENDING,1);
             uri=getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values);
             if(uri==null)throw new IOException("No destination");
@@ -823,7 +849,7 @@ public class Browser extends Activity {
         }catch(IOException|RuntimeException ignored){}finally{
             if(!success&&uri!=null){try{getContentResolver().delete(uri,null,null);}catch(RuntimeException ignored){}}
         }
-        final boolean ok=success;runOnUiThread(()->message(ok?"Saved to Downloads / Nexus":"Could not save to Downloads."));
+        final boolean ok=success;runOnUiThread(()->message(ok?"Saved to Downloads / GX":"Could not save to Downloads."));
     }
     private void chooseEngine(){
         new AlertDialog.Builder(this).setTitle("Search engine").setSingleChoiceItems(ENGINES,engineIndex(),(d,index)->{
@@ -879,7 +905,7 @@ public class Browser extends Activity {
     }
     private String downloadFileName(String link,String disposition,String mime){
         String name=URLUtil.guessFileName(link,disposition,mime).replaceAll("[^\\p{L}\\p{N}._ -]","_").replaceFirst("^\\.+","");
-        if(name.isEmpty()||name.trim().isEmpty())return "Nexus-download";
+        if(name.isEmpty()||name.trim().isEmpty())return "GX-download";
         if(name.length()<=100)return name;
         int dot=name.lastIndexOf('.');
         String extension=dot>0&&name.length()-dot<=16?name.substring(dot):"";
@@ -906,7 +932,7 @@ public class Browser extends Activity {
             req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             long id=manager.enqueue(req);
             if(!privateTransfer)rememberTransfer(id);
-            message(privateTransfer?"Download queued. The file persists in Android Downloads.":"Download queued in Nexus Download Center.");
+            message(privateTransfer?"Download queued. The file persists in Android Downloads.":"Download queued in GX Download Center.");
         }catch(RuntimeException e){message("Download could not be started.");}
     }
     private void downloads(){
@@ -919,7 +945,7 @@ public class Browser extends Activity {
         actions.addView(refresh,new LinearLayout.LayoutParams(0,dp(48),1));
         actions.addView(all,new LinearLayout.LayoutParams(0,dp(48),1));
         actions.addView(link,new LinearLayout.LayoutParams(0,dp(48),1));
-        TextView hint=label("Regular Nexus downloads appear here. Files may also appear in Android Downloads.",13,muted());
+        TextView hint=label("Regular GX downloads appear here. Files may also appear in Android Downloads.",13,muted());
         hint.setPadding(dp(8),dp(8),dp(8),dp(12));parent.addView(hint);
         ScrollView scroll=new ScrollView(this);parent.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout rows=vertical();scroll.addView(rows);
@@ -949,7 +975,7 @@ public class Browser extends Activity {
                 if(isFinishing()||isDestroyed()||panel!=opened||!opened.isShowing())return;
                 rows.removeAllViews();
                 if(!read){rows.addView(label("Download Center unavailable. Try Android Downloads.",14,muted()));return;}
-                if(results.isEmpty()){rows.addView(label("No recent Nexus downloads. Older files may be in Android Downloads.",14,muted()));return;}
+                if(results.isEmpty()){rows.addView(label("No recent GX downloads. Older files may be in Android Downloads.",14,muted()));return;}
                 for(long id:ids){
                     Transfer t=results.get(id);if(t==null)continue;
                     LinearLayout row=vertical();row.setPadding(dp(10),dp(7),dp(10),dp(3));row.setBackground(shape(tint(),14));

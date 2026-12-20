@@ -71,7 +71,7 @@ final class PlayUpdates {
     void check(boolean manual) {
         if (!visible() || activeCheck || promptOpen) return;
         if (manager == null) {
-            if (manual) new AlertDialog.Builder(activity).setTitle("Nexus updates")
+            if (manual) new AlertDialog.Builder(activity).setTitle("GX updates")
                     .setMessage("This build was not installed from Google Play. Check official GitHub releases. Android will ask you before installing any update.")
                     .setPositiveButton("Open releases", (d,i) -> openBetaPage.run())
                     .setNegativeButton("Cancel", null).show();
@@ -109,7 +109,7 @@ final class PlayUpdates {
         if (!visible() || promptOpen) return;
         markNotice();
         promptOpen = true;
-        AlertDialog dialog = new AlertDialog.Builder(activity).setTitle("Nexus update available")
+        AlertDialog dialog = new AlertDialog.Builder(activity).setTitle("GX update available")
                 .setMessage("Google Play can download this update in the background.")
                 .setPositiveButton("Review update", (d,i) -> start(info))
                 .setNegativeButton("Not now", null).create();
@@ -133,7 +133,7 @@ final class PlayUpdates {
         markNotice();
         promptOpen = true;
         AlertDialog dialog = new AlertDialog.Builder(activity).setTitle("Update ready")
-                .setMessage("Restart Nexus to install the downloaded update. Unsaved tabs may close.")
+                .setMessage("Restart GX to install the downloaded update. Unsaved tabs may close.")
                 .setPositiveButton("Restart and update", (d,i) -> {
                     completing = true;
                     manager.completeUpdate().addOnFailureListener(error -> {

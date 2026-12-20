@@ -1,4 +1,4 @@
-"""Device regression check for an already-installed Nexus debug build."""
+"""Device regression check for an already-installed GX debug build."""
 import os
 import re
 import subprocess
@@ -29,7 +29,7 @@ def node(attribute, value, tap=False, node_class=None):
 def launch_home():
     adb("shell", "am", "force-stop", PACKAGE)
     adb("shell", "am", "start", "-W", "-n", PACKAGE + "/com.rrrtech.browser.Browser")
-    node("text", "Nexus GX Pro")
+    node("text", "GX Browser")
 
 def check_download():
     launch_home()
@@ -57,7 +57,7 @@ def check_download():
         raise AssertionError("Public download did not return the expected file")
     node("text", "Open file")
     adb("shell", "input", "keyevent", "4")
-    node("text", "Nexus GX Pro")
+    node("text", "GX Browser")
     print("Direct download saved the expected public checksum file and can be opened from the Download Center.")
 
 def check_noor():
@@ -65,13 +65,13 @@ def check_noor():
     node("content-desc", "Noor360 Pro", tap=True)
     node("text", "https://noor360.pro/")
     node("content-desc", "Home", tap=True)
-    node("text", "Nexus GX Pro")
+    node("text", "GX Browser")
     print("Noor360 Home shortcut opens its canonical HTTPS address.")
 
 def check_core():
     adb("shell", "am", "force-stop", PACKAGE)
     adb("shell", "am", "start", "-W", "-n", PACKAGE + "/com.rrrtech.browser.Browser")
-    node("text", "Nexus GX Pro")
+    node("text", "GX Browser")
     node("content-desc", "YouTube")
     node("content-desc", "Tabs", tap=True)
     node("text", "Normal")
@@ -87,8 +87,8 @@ def check_core():
     node("content-desc", "Browser menu", tap=True)
     node("text", "Close tab", tap=True)
     node("text", "1")
-    node("text", "Nexus GX Pro")
-    print("Nexus Home, shortcuts, tabs, grid/list, and More Tools verified.")
+    node("text", "GX Browser")
+    print("GX Home, shortcuts, tabs, grid/list, and More Tools verified.")
 
     # Use a public, non-authenticated test page and an empty emulator profile.
     component = PACKAGE + "/com.rrrtech.browser.Browser"
@@ -130,19 +130,20 @@ def check_core():
     node("text", "No saved pages. Open a website to add it.")
     node("text", "CLOSE", tap=True)
     node("content-desc", "Home", tap=True)
-    node("text", "Nexus GX Pro")
+    node("text", "GX Browser")
     print("HTTPS page, Fit page, saved text-size choice and Read later save/remove checked.")
 
 def check_search():
     launch_home()
-    node("content-desc", "Search engine: Nexus")
+    node("content-desc", "Search engine: GX")
     node("class", "android.widget.EditText", tap=True)
     adb("shell", "input", "text", "Noor360")
     node("content-desc", "Search", tap=True)
-    node("text", "‹     Nexus Search")
+    node("text", "‹     GX Search")
+    node("text", "DuckDuckGo")
     node("text", "Noor360 Pro", node_class="android.widget.TextView")
     node("text", "Wikipedia references · query sent to Wikipedia")
-    print("Nexus default search stays in the app and matches Noor360 Pro.")
+    print("GX default search stays in the app and matches Noor360 Pro.")
     node("class", "android.widget.EditText", tap=True)
     adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
     for _ in range(len("Noor360")):
@@ -150,7 +151,7 @@ def check_search():
     adb("shell", "input", "text", "Pakistan")
     node("text", "Search", tap=True)
     node("text", "Pakistan", node_class="android.widget.TextView")
-    print("Wikipedia references render inside the Nexus results screen.")
+    print("Wikipedia references render inside the GX results screen.")
 
 phase = os.environ.get("NEXUS_SMOKE_PHASE", "all")
 assert phase in {"core", "downloads", "search", "noor", "updates", "all"}
@@ -165,7 +166,7 @@ if phase == "updates":
     node("content-desc", "Browser menu", tap=True)
     node("text", "Settings", tap=True)
     node("text", "Check for updates   ›", tap=True)
-    node("text", "Nexus updates")
+    node("text", "GX updates")
     node("text", "Open releases")
     node("text", "Cancel", tap=True)
     print("Sideloaded build offers an explicit GitHub release check without installing anything.")

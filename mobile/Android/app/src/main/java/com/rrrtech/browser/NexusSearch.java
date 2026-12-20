@@ -33,7 +33,7 @@ final class NexusSearch {
         conn.setReadTimeout(6500);
         conn.setInstanceFollowRedirects(false);
         conn.setRequestProperty("Accept","application/json");
-        conn.setRequestProperty("User-Agent","NexusGXPro/0.1 (https://github.com/nomirajput280/LiteX-Pro-Browser)");
+        conn.setRequestProperty("User-Agent","GXBrowser/0.1 (https://github.com/nomirajput280/LiteX-Pro-Browser)");
         try {
             if(conn.getResponseCode()!=200)throw new IOException("Reference service unavailable");
             try(InputStream in=conn.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
