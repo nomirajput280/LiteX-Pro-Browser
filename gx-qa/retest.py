@@ -16,6 +16,7 @@ def node(attribute, value, tap=False, node_class=None):
         try:
             adb("shell", "uiautomator", "dump", "/sdcard/nexus-home-test.xml")
         except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
+            time.sleep(2)
             continue
         root = ET.fromstring(adb("shell", "cat", "/sdcard/nexus-home-test.xml"))
         for n in root.iter("node"):

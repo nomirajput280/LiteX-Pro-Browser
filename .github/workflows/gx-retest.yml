@@ -31,8 +31,8 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
-          target: google_apis
+          api-level: 33
+          target: default
           ram-size: 3072M
           heap-size: 512M
           cores: 2
